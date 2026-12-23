@@ -706,10 +706,10 @@ export const ACACIA_BLUEPRINT: HouseBlueprint = {
       slabThickness: 0.25,
       slabPolygon: ACACIA_MAIN_FOOTPRINT,
       voidCutouts: [
-        // Double-height «Второй свет» atrium over the front living bay
-        rectPolygon(-1.65, 1.65, 1.45, 3.2),
-        // U-stairwell opening
-        rectPolygon(-1.65, -0.1, -3.2, -0.55),
+        // Double-height «Второй свет» atrium over the front living bay (3cm pocket into perimeter walls -> zero coplanar Z-fighting!)
+        rectPolygon(-1.68, 1.68, 1.45, 3.23),
+        // U-stairwell opening (3cm pocket into perimeter walls)
+        rectPolygon(-1.68, -0.1, -3.23, -0.55),
       ],
       walls: [
         // Front left knee wall
@@ -1090,25 +1090,26 @@ export const ACACIA_BLUEPRINT: HouseBlueprint = {
     },
   ],
   roof: [
-    // Main chalet gable roof (ridge along X at Z = -0.75 m, Y = 6.62 m, pitch 33°)
-    // Front slope notched with exact cross-gable V-valley (-2.6321, 2.55) -> (0, -0.288) -> (+2.6321, 2.55)
-    // so y_main(x, z) === y_bay(x, z) along the valley with zero slab intruding into the 2F atrium!
+    // Main chalet gable roof (ridge along X at Z = -0.75 m, Y = 6.62 m, pitch 33°, thickness 0.24 m)
+    // Front eave at Z = 2.48 m (Y = 4.5224 m) meets central cross-gable side eaves at (±2.30, 2.48)
+    // at identical elevation (|y_main - y_bay| < 0.0001 m) & thickness so blond fascia wraps seamlessly!
+    // Exact V-valley notch: (-2.30, 2.48) -> (0, 0.0001) -> (+2.30, 2.48)
     {
       id: 'acacia-roof-main-front',
       label: 'Основной скат (фасад)',
       footprintPolygon: [
-        [-5.5, 2.55],
-        [-2.6321, 2.55],
-        [0, -0.288],
-        [2.6321, 2.55],
-        [5.5, 2.55],
+        [-5.5, 2.48],
+        [-2.3, 2.48],
+        [0, 0.0001],
+        [2.3, 2.48],
+        [5.5, 2.48],
         [5.5, -0.75],
         [-5.5, -0.75],
       ],
       ridgeOrAnchorPoint: [0, 6.62, -0.75],
       slopeDirection: [0, 1],
       pitchDeg: 33,
-      thickness: 0.25,
+      thickness: 0.24,
       rafterSpacing: 0.6,
       overhangSoffit: true,
       gableBrackets: true,
@@ -1118,32 +1119,32 @@ export const ACACIA_BLUEPRINT: HouseBlueprint = {
     {
       id: 'acacia-roof-main-rear',
       label: 'Основной скат (двор)',
-      footprintPolygon: rectPolygon(-5.5, 5.5, -4.05, -0.75),
+      footprintPolygon: rectPolygon(-5.5, 5.5, -3.98, -0.75),
       ridgeOrAnchorPoint: [0, 6.62, -0.75],
       slopeDirection: [0, -1],
       pitchDeg: 33,
-      thickness: 0.25,
+      thickness: 0.24,
       rafterSpacing: 0.6,
       overhangSoffit: true,
       gableBrackets: true,
       belongsToFloorLayer: 2,
       hasGutter: true,
     },
-    // Central 2-story glazed bay cross-gable roof (ridge along Z at X = 0, Y = 6.32 m, pitch 35°)
-    // Valley line meets main front slope cleanly from (0, -0.288) to (±2.6321, +2.55)
+    // Central 2-story glazed bay cross-gable roof (ridge along Z at X = 0, Y = 6.1329 m, pitch 35°, thickness 0.24 m)
+    // Tight 0.55 m side overhang (X = ±2.30) & front overhang (Z = 3.95) meeting main front eave level at (±2.30, 2.48)
     {
       id: 'acacia-roof-bay-left',
       label: 'Щипец второго света (левый)',
       footprintPolygon: [
-        [-2.6321, 4.05],
-        [0, 4.05],
-        [0, -0.288],
-        [-2.6321, 2.55],
+        [-2.3, 3.95],
+        [0, 3.95],
+        [0, 0.0001],
+        [-2.3, 2.48],
       ],
-      ridgeOrAnchorPoint: [0, 6.32, 2.55],
+      ridgeOrAnchorPoint: [0, 6.1329, 2.48],
       slopeDirection: [-1, 0],
       pitchDeg: 35,
-      thickness: 0.25,
+      thickness: 0.24,
       rafterSpacing: 0.6,
       overhangSoffit: true,
       gableBrackets: true,
@@ -1154,15 +1155,15 @@ export const ACACIA_BLUEPRINT: HouseBlueprint = {
       id: 'acacia-roof-bay-right',
       label: 'Щипец второго света (правый)',
       footprintPolygon: [
-        [0, 4.05],
-        [2.6321, 4.05],
-        [2.6321, 2.55],
-        [0, -0.288],
+        [0, 3.95],
+        [2.3, 3.95],
+        [2.3, 2.48],
+        [0, 0.0001],
       ],
-      ridgeOrAnchorPoint: [0, 6.32, 2.55],
+      ridgeOrAnchorPoint: [0, 6.1329, 2.48],
       slopeDirection: [1, 0],
       pitchDeg: 35,
-      thickness: 0.25,
+      thickness: 0.24,
       rafterSpacing: 0.6,
       overhangSoffit: true,
       gableBrackets: true,

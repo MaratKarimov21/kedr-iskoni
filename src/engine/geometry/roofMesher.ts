@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type {
   ColumnSpec,
+  FloorLevel,
+  FloorSpec,
   HouseBlueprint,
   HouseMaterialRole,
   HouseVisualConfig,
@@ -20,6 +22,7 @@ import {
   polygonCentroid,
   triangulatePolygonXZ,
 } from './geometryUtils';
+import { getOpeningProfile } from './wallMesher';
 
 export interface BuildRoofContext {
   readonly blueprint: HouseBlueprint;
@@ -36,9 +39,24 @@ interface ExteriorCornerAnchor {
   readonly halfThickness: number;
 }
 
+interface ExteriorWallRecord {
+  readonly wall: WallSpec;
+  readonly floor: FloorSpec;
+  readonly halfThickness: number;
+  readonly length: number;
+}
+
+interface InwardWallHit {
+  readonly record: ExteriorWallRecord;
+  readonly distToCenterline: number;
+  readonly distToOuterFace: number;
+  readonly sAlongWall: number;
+}
+
 interface RoofCompilationHelpers {
   readonly exteriorCorners: readonly ExteriorCornerAnchor[];
   readonly exteriorWalls: readonly WallSpec[];
+  readonly exteriorWallRecords: readonly ExteriorWallRecord[];
   readonly floor1Columns: readonly ColumnSpec[];
   readonly floor1ElevationY: number;
   readonly placedDownspouts: Vec2[];
@@ -117,10 +135,10 @@ export function buildRoofAssembly(ctx: BuildRoofContext): void {
   if (blueprint.architecturalStyle.hasChimney) {
     const chimneyGroup = new THREE.Group();
     chimneyGroup.name = 'roof_chimney';
-    chimneyGroup.userData.belongsToFloorLayer = 2;
 
     const chimneyBatcher = new MeshBatcher();
-    emitChimney(chimneyBatcher, blueprint);
+    const chimneyLayer = emitChimney(chimneyBatcher, blueprint);
+    chimneyGroup.userData.belongsToFloorLayer = chimneyLayer;
 
     const geos = chimneyBatcher.flushToGroup(
       chimneyGroup,
@@ -145,10 +163,20 @@ function buildRoofCompilationHelpers(
   const floor1Columns = floor1?.columns ?? [];
 
   const exteriorWalls: WallSpec[] = [];
+  const exteriorWallRecords: ExteriorWallRecord[] = [];
   for (const floor of blueprint.floors) {
     for (const wall of floor.walls) {
       if (wall.role === 'exterior') {
         exteriorWalls.push(wall);
+        const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
+        if (length > 1e-4) {
+          exteriorWallRecords.push({
+            wall,
+            floor,
+            halfThickness: (wall.thicknessOverride ?? metrics.thicknessM) * 0.5,
+            length,
+          });
+        }
       }
     }
   }
@@ -195,6 +223,7 @@ function buildRoofCompilationHelpers(
   return {
     exteriorCorners,
     exteriorWalls,
+    exteriorWallRecords,
     floor1Columns,
     floor1ElevationY,
     placedDownspouts: [],
@@ -283,20 +312,31 @@ function computeExposedEdgeIntervals(
 }
 
 /**
- * Raycasts inward from `(px, pz)` along `(-outX, -outZ)` to find the nearest exterior wall
- * behind a gable rake edge so projecting purlin brackets anchor solidly onto real walls.
+ * Raycasts inward from `(px, pz)` along `(-outX, -outZ)` at elevation `yTarget` to find the
+ * matching exterior wall behind a gable rake edge, returning exact outer-face distance and
+ * coordinate along the wall so purlin brackets anchor cleanly onto solid exterior timber
+ * without ever penetrating inside the house or colliding with glazed openings.
  */
-function findInwardWallDistance(
+function findInwardWallHit(
   px: number,
   pz: number,
   inX: number,
   inZ: number,
-  exteriorWalls: readonly WallSpec[],
+  yTarget: number,
+  exteriorWallRecords: readonly ExteriorWallRecord[],
   minDist: number,
   maxDist: number,
-): number | null {
-  let bestDist: number | null = null;
-  for (const wall of exteriorWalls) {
+): InwardWallHit | null {
+  let bestHit: InwardWallHit | null = null;
+  for (const record of exteriorWallRecords) {
+    const { wall, floor, halfThickness, length } = record;
+    // Ensure the wall's vertical range covers the purlin elevation
+    if (yTarget < floor.elevationY - 0.1) {
+      continue;
+    }
+    if (!wall.extendsToRoof && yTarget > floor.elevationY + floor.wallHeight + 0.35) {
+      continue;
+    }
     const ax = wall.start[0];
     const az = wall.start[1];
     const vx = wall.end[0] - ax;
@@ -309,13 +349,59 @@ function findInwardWallDistance(
     const rz = az - pz;
     const t = (rx * vz - rz * vx) / denom;
     const u = (rx * inZ - rz * inX) / denom;
-    if (t >= minDist && t <= maxDist && u >= -0.08 && u <= 1.08) {
-      if (bestDist === null || t < bestDist) {
-        bestDist = t;
+    const sAlongWall = u * length;
+    if (t >= minDist && t <= maxDist && sAlongWall >= 0.08 && sAlongWall <= length - 0.08) {
+      const distToOuterFace = t - halfThickness;
+      if (
+        bestHit === null ||
+        t < bestHit.distToCenterline - 0.02 ||
+        (Math.abs(t - bestHit.distToCenterline) <= 0.02 && floor.level > bestHit.record.floor.level)
+      ) {
+        bestHit = {
+          record,
+          distToCenterline: t,
+          distToOuterFace,
+          sAlongWall,
+        };
       }
     }
   }
-  return bestDist;
+  return bestHit;
+}
+
+/**
+ * Checks whether a purlin centered at `(sAlongWall, yUnder)` (with optional downward knee brace
+ * reaching `braceBottomY`) would collide with or sit in front of any opening on `record.wall`.
+ */
+function evaluatePurlinOpeningClearance(
+  record: ExteriorWallRecord,
+  sAlongWall: number,
+  yUnder: number,
+  braceBottomY: number,
+): { readonly purlinClear: boolean; readonly braceClear: boolean } {
+  const purlinClearanceS = 0.155; // half purlin width (0.0625m) + casing margin (0.09m)
+  let braceClear = true;
+
+  for (const op of record.wall.openings) {
+    const profile = getOpeningProfile(op, record.floor.elevationY);
+    if (sAlongWall < profile.s0 - purlinClearanceS || sAlongWall > profile.s1 + purlinClearanceS) {
+      continue;
+    }
+    const clampedS = Math.max(profile.s0, Math.min(profile.s1, sAlongWall));
+    const opTopY = profile.topYAt(clampedS);
+    const opBotY = profile.yBot;
+
+    // Never place a purlin across or directly in front of a glazed/cased opening
+    if (yUnder - 0.095 < opTopY + 0.14 && yUnder + 0.095 > opBotY - 0.12) {
+      return { purlinClear: false, braceClear: false };
+    }
+    // Check whether the diagonal knee brace below the purlin would dip into the opening/casing
+    if (braceBottomY - 0.06 < opTopY + 0.12 && yUnder > opBotY - 0.12) {
+      braceClear = false;
+    }
+  }
+
+  return { purlinClear: true, braceClear };
 }
 
 function pointToSegmentDistXZ(px: number, pz: number, a: Vec2, b: Vec2): number {
@@ -516,7 +602,8 @@ function compileSingleRoofPlane(
     if (alignWithSlope < 0.25 && midD <= dMin + 0.2) {
       const isCanonicalRidgeOwner = !isFullInternalSeam || dx > 0.01 || (Math.abs(dx) <= 0.01 && dz > 0);
       if (isCanonicalRidgeOwner) {
-        const rMidY = yTopAt(midX, midZ) + 0.026;
+        // Seat ridge cap cleanly +0.032m above yTopAt (height 0.048m -> bottom at +0.008m: zero coplanar overlap!)
+        const rMidY = yTopAt(midX, midZ) + 0.032;
         claddingBucket.addOrientedBox(
           [midX, rMidY, midZ],
           [ux, 0, uz],
@@ -642,6 +729,7 @@ function compileSingleRoofPlane(
     }
 
     // Strict exterior gable rake purlin brackets (NEVER on diagonal valleys or hips: alignWithSlope > 0.96!)
+    // Always parameterized symmetrically from RIDGE (high end) toward EAVE (low end) so left & right slopes match 1:1.
     const isOuterGableExtremity =
       !isFullInternalSeam &&
       alignWithSlope > 0.96 &&
@@ -650,50 +738,97 @@ function compileSingleRoofPlane(
 
     if (emitBrackets && isOuterGableExtremity && edgeLen >= 1.8) {
       const bracketBucket = batcher.bucket(fasciaRole);
-      const purlinPositions = [0.18, 0.56];
+      const yAtP0 = yBotAt(p0[0], p0[1]);
+      const yAtP1 = yBotAt(p1[0], p1[1]);
+      const ridgeEnd = yAtP0 >= yAtP1 ? p0 : p1;
+      const eaveEnd = yAtP0 >= yAtP1 ? p1 : p0;
+      const rxEdge = eaveEnd[0] - ridgeEnd[0];
+      const rzEdge = eaveEnd[1] - ridgeEnd[1];
 
-      for (const frac of purlinPositions) {
-        const px = p0[0] + ex * frac;
-        const pz = p0[1] + ez * frac;
-        const yUnder = yBotAt(px, pz) - 0.08;
-        if (yUnder < 2.2) {
-          continue;
+      // Two symmetric bracket tiers (upper & lower); each picks the first candidate clear of glazed openings
+      const candidateTiers: readonly (readonly number[])[] =
+        edgeLen > 4.0
+          ? [
+              [0.22, 0.28, 0.16],
+              [0.76, 0.7, 0.82],
+            ]
+          : [
+              [0.22, 0.28, 0.16],
+              [0.7, 0.76, 0.64],
+            ];
+
+      for (const tier of candidateTiers) {
+        for (const frac of tier) {
+          const px = ridgeEnd[0] + rxEdge * frac;
+          const pz = ridgeEnd[1] + rzEdge * frac;
+          const yUnder = yBotAt(px, pz) - 0.08;
+          if (yUnder < 2.2) {
+            continue;
+          }
+
+          // Verify a real exterior gable wall at yUnder stands behind this rake edge
+          const wallHit = findInwardWallHit(
+            px,
+            pz,
+            -outX,
+            -outZ,
+            yUnder,
+            helpers.exteriorWallRecords,
+            0.22,
+            1.05,
+          );
+          if (wallHit === null) {
+            continue;
+          }
+
+          const outerFaceDist = wallHit.distToOuterFace;
+          if (outerFaceDist < 0.16) {
+            continue;
+          }
+
+          const braceSpan = Math.min(0.42, outerFaceDist * 0.72);
+          const clearance = evaluatePurlinOpeningClearance(
+            wallHit.record,
+            wallHit.sAlongWall,
+            yUnder,
+            yUnder - braceSpan,
+          );
+          if (!clearance.purlinClear) {
+            continue;
+          }
+
+          // Terminate purlin cleanly AT the exterior wall outer face (NEVER penetrating wall interior or behind glass!)
+          const tipInset = 0.08;
+          const wallInset = Math.max(0.12, outerFaceDist - 0.004);
+          if (wallInset <= tipInset + 0.06) {
+            continue;
+          }
+
+          const inPt: Vec3 = [px - outX * wallInset, yUnder, pz - outZ * wallInset];
+          const outPt: Vec3 = [px - outX * tipInset, yUnder, pz - outZ * tipInset];
+          bracketBucket.addBeam(inPt, outPt, 0.125, 0.155, stage, 0.24, inPt);
+
+          // 45° diagonal knee brace anchored strictly on the exterior wall outer face (only when clear of openings & floor base)
+          if (clearance.braceClear && yUnder - braceSpan > wallHit.record.floor.elevationY + 0.35) {
+            const braceWallInset = Math.max(0.12, outerFaceDist - 0.004);
+            const braceTipInset = Math.max(tipInset + 0.06, outerFaceDist - braceSpan * 0.82);
+            if (braceWallInset > braceTipInset + 0.05) {
+              const braceWallPt: Vec3 = [
+                px - outX * braceWallInset,
+                yUnder - braceSpan,
+                pz - outZ * braceWallInset,
+              ];
+              const braceTipPt: Vec3 = [
+                px - outX * braceTipInset,
+                yUnder - 0.02,
+                pz - outZ * braceTipInset,
+              ];
+              bracketBucket.addBeam(braceWallPt, braceTipPt, 0.095, 0.105, stage, 0.26, braceWallPt);
+            }
+          }
+
+          break;
         }
-
-        // Verify a real exterior gable wall stands behind this rake edge so brackets anchor solidly!
-        const wallDist = findInwardWallDistance(
-          px,
-          pz,
-          -outX,
-          -outZ,
-          helpers.exteriorWalls,
-          0.22,
-          1.05,
-        );
-        if (wallDist === null) {
-          continue;
-        }
-
-        const wallInset = wallDist + 0.05;
-        const tipInset = 0.08;
-        // Horizontal projecting purlin cantilever from gable wall out under the rake overhang
-        const inPt: Vec3 = [px - outX * wallInset, yUnder, pz - outZ * wallInset];
-        const outPt: Vec3 = [px - outX * tipInset, yUnder, pz - outZ * tipInset];
-        bracketBucket.addBeam(inPt, outPt, 0.125, 0.155, stage, 0.24, inPt);
-
-        // 45° diagonal knee brace anchored squarely onto the exterior gable wall below
-        const braceSpan = Math.min(0.46, wallDist * 0.72);
-        const braceWallPt: Vec3 = [
-          px - outX * (wallDist + 0.02),
-          yUnder - braceSpan,
-          pz - outZ * (wallDist + 0.02),
-        ];
-        const braceTipPt: Vec3 = [
-          px - outX * Math.max(0.14, wallDist - braceSpan * 0.85),
-          yUnder - 0.02,
-          pz - outZ * Math.max(0.14, wallDist - braceSpan * 0.85),
-        ];
-        bracketBucket.addBeam(braceWallPt, braceTipPt, 0.095, 0.105, stage, 0.26, braceWallPt);
       }
     }
   }
@@ -743,7 +878,7 @@ function compileSingleRoofPlane(
     }
   }
 
-  // 4. Material-Specific Cladding Relief Ribs (`metal_tile`, `standing_seam`, `soft_shingle`)
+  // 4. Material-Specific Cladding Relief Ribs (standing_seam lock ribs only — zero 3D grid boxes on metal_tile/soft_shingle!)
   emitRoofCladdingRelief(
     batcher,
     config.roofMaterial,
@@ -754,8 +889,6 @@ function compileSingleRoofPlane(
     dz,
     rMin,
     rMax,
-    dMin,
-    dMax,
     cosP,
     axisR,
     normalUp,
@@ -1196,8 +1329,11 @@ function emitPorchGableTympanumsAndHeaders(
       }
 
       if (backDist !== null) {
-        const tieLen = backDist + 0.06;
-        const rMidTie = rCol + backSign * (tieLen * 0.5 - 0.03);
+        // Butt side tie beams cleanly against the inner face of the header beam with -4mm vertical inset (zero corner Z-fighting!)
+        const headerHalfD = 0.0825;
+        const tieLen = Math.max(0.1, backDist - headerHalfD + 0.04);
+        const rMidTie = rCol + backSign * (headerHalfD + tieLen * 0.5);
+        const tieH = Math.max(0.08, beamH - 0.004);
 
         for (const uSide of [uColA, uColB]) {
           const sideXZ = toXZ(rMidTie, uSide);
@@ -1207,7 +1343,7 @@ function emitPorchGableTympanumsAndHeaders(
             ay,
             az,
             0.14,
-            beamH,
+            tieH,
             tieLen,
             stage,
             0.35,
@@ -1215,17 +1351,18 @@ function emitPorchGableTympanumsAndHeaders(
           );
         }
 
-        // Flat finished ceiling soffit panel across porch underside
-        const ceilSpanU = Math.max(0.2, uColA - uColB - 0.04);
-        const ceilXZ = toXZ(rCol + backSign * (backDist * 0.5), (uColA + uColB) * 0.5);
+        // Flat finished ceiling soffit panel across porch underside (starts cleanly behind header beam with -2mm top clearance)
+        const ceilSpanU = Math.max(0.2, uColA - uColB - 0.14);
+        const ceilLen = Math.max(0.1, backDist - headerHalfD);
+        const ceilXZ = toXZ(rCol + backSign * (headerHalfD + ceilLen * 0.5), (uColA + uColB) * 0.5);
         tympanumBucket.addOrientedBox(
-          [ceilXZ[0], beamTopY - 0.012, ceilXZ[1]],
+          [ceilXZ[0], beamTopY - 0.015, ceilXZ[1]],
           ax,
           ay,
           az,
           ceilSpanU,
           0.024,
-          backDist,
+          ceilLen,
           stage,
           0.37,
           [ceilXZ[0], beamTopY, ceilXZ[1]],
@@ -1294,20 +1431,22 @@ function emitPorchGableTympanumsAndHeaders(
           [cx, beamBotY, cz],
         );
 
-        // End tie beams back from outer columns to the main building wall (e.g. Junko right terrace & Custom porch)
+        // End tie beams back from outer columns to the main building wall (butt against header back face, -4mm height inset)
+        const tieH = Math.max(0.08, beamH - 0.004);
         for (const endCol of [cFirst, cLast]) {
           const backHits = clipLineToPolygonXZ(endCol.position, [-dx, -dz], mainFootprint);
           if (backHits.length > 0 && backHits[0]![0] > 0.35 && backHits[0]![0] < 4.0) {
-            const distBack = backHits[0]![0] + 0.06;
-            const tx = endCol.position[0] - dx * (distBack * 0.5);
-            const tz = endCol.position[1] - dz * (distBack * 0.5);
+            const headerHalfD = 0.075;
+            const distBack = Math.max(0.1, backHits[0]![0] - headerHalfD + 0.04);
+            const tx = endCol.position[0] - dx * (headerHalfD + distBack * 0.5);
+            const tz = endCol.position[1] - dz * (headerHalfD + distBack * 0.5);
             beamBucket.addOrientedBox(
               [tx, beamBotY + beamH * 0.5, tz],
               ax,
               ay,
               az,
               0.14,
-              beamH,
+              tieH,
               distBack,
               stage,
               0.35,
@@ -1348,19 +1487,20 @@ function emitPorchGableTympanumsAndHeaders(
         );
       }
 
-      // Bridge backward along -D from corner post into the main front facade wall
+      // Bridge backward along -D from corner post into the main front facade wall (butt against header back face, -4mm height inset)
       const backHits = clipLineToPolygonXZ([colX, colZ], [-dx, -dz], mainFootprint);
       if (backHits.length > 0 && backHits[0]![0] > 0.35 && backHits[0]![0] < 4.0) {
-        const distBack = backHits[0]![0] + 0.06;
-        const tx = colX - dx * (distBack * 0.5);
-        const tz = colZ - dz * (distBack * 0.5);
+        const headerHalfD = 0.075;
+        const distBack = Math.max(0.1, backHits[0]![0] - headerHalfD + 0.04);
+        const tx = colX - dx * (headerHalfD + distBack * 0.5);
+        const tz = colZ - dz * (headerHalfD + distBack * 0.5);
         beamBucket.addOrientedBox(
           [tx, beamBotY + beamH * 0.5, tz],
           ax,
           ay,
           az,
           0.14,
-          beamH,
+          Math.max(0.08, beamH - 0.004),
           distBack,
           stage,
           0.35,
@@ -1381,8 +1521,6 @@ function emitRoofCladdingRelief(
   dz: number,
   rMin: number,
   rMax: number,
-  dMin: number,
-  dMax: number,
   cosP: number,
   axisR: Vec3,
   normalUp: Vec3,
@@ -1391,127 +1529,51 @@ function emitRoofCladdingRelief(
   stage: number,
   buildOrder: number,
 ): void {
+  // ONLY emit subtle narrow standing-seam lock ribs on `standing_seam` roofs.
+  // For `metal_tile` and `soft_shingle`, emit ZERO 3D grid boxes so mipmapped PBR shaders
+  // render smooth architectural roofing with zero solar-panel grid lines or Moiré shimmer!
+  if (roofMaterial !== 'standing_seam') {
+    return;
+  }
+
   const claddingBucket = batcher.bucket('roof_cladding');
+  const seamSpacing = 0.55;
+  const ribWidth = 0.028;
+  const ribHeight = 0.022;
+  // Offset +0.012m strictly along normalUp -> bottom face sits +0.001m above sloped deck (zero Z-fighting at any pitch!)
+  const ribNormalOffset = 0.012;
 
-  if (roofMaterial === 'standing_seam') {
-    const seamSpacing = 0.55;
-    for (let r = rMin + seamSpacing * 0.5; r < rMax - 0.1; r += seamSpacing) {
-      const intervals = clipLineToPolygonXZ([rx * r, rz * r], [dx, dz], polygon);
-      for (const [d0, d1] of intervals) {
-        const d0c = d0 + 0.04;
-        const d1c = d1 - 0.04;
-        const slopeLen = (d1c - d0c) / Math.max(0.2, cosP);
-        if (slopeLen < 0.2) continue;
-        const dMid = (d0c + d1c) * 0.5;
-        const mx = rx * r + dx * dMid;
-        const mz = rz * r + dz * dMid;
-        const my = yTopAt(mx, mz) + 0.016;
-        claddingBucket.addOrientedBox(
-          [mx, my, mz],
-          axisR,
-          normalUp,
-          axisD,
-          0.024,
-          0.032,
-          slopeLen,
-          stage,
-          buildOrder,
-          [mx, my, mz],
-        );
-      }
-    }
-    return;
-  }
-
-  if (roofMaterial === 'metal_tile') {
-    // Longitudinal wave ridges along the slope (inset 4cm from valley/eave seams to avoid diagonal poke-through)
-    const waveSpacing = 0.42;
-    for (let r = rMin + waveSpacing * 0.5; r < rMax - 0.1; r += waveSpacing) {
-      const intervals = clipLineToPolygonXZ([rx * r, rz * r], [dx, dz], polygon);
-      for (const [d0, d1] of intervals) {
-        const d0c = d0 + 0.04;
-        const d1c = d1 - 0.04;
-        const slopeLen = (d1c - d0c) / Math.max(0.2, cosP);
-        if (slopeLen < 0.2) continue;
-        const dMid = (d0c + d1c) * 0.5;
-        const mx = rx * r + dx * dMid;
-        const mz = rz * r + dz * dMid;
-        const my = yTopAt(mx, mz) + 0.011;
-        claddingBucket.addOrientedBox(
-          [mx, my, mz],
-          axisR,
-          normalUp,
-          axisD,
-          0.065,
-          0.022,
-          slopeLen,
-          stage,
-          buildOrder,
-          [mx, my, mz],
-        );
-      }
-    }
-
-    // Horizontal stepped tile shadow ledges across the slope
-    const stepSpacing = 0.55;
-    for (let d = dMin + stepSpacing; d < dMax - 0.15; d += stepSpacing) {
-      const intervals = clipLineToPolygonXZ([dx * d, dz * d], [rx, rz], polygon);
-      for (const [r0, r1] of intervals) {
-        const r0c = r0 + 0.04;
-        const r1c = r1 - 0.04;
-        const stepLen = r1c - r0c;
-        if (stepLen < 0.2) continue;
-        const rMid = (r0c + r1c) * 0.5;
-        const mx = rx * rMid + dx * d;
-        const mz = rz * rMid + dz * d;
-        const my = yTopAt(mx, mz) + 0.014;
-        claddingBucket.addOrientedBox(
-          [mx, my, mz],
-          axisR,
-          normalUp,
-          axisD,
-          stepLen,
-          0.02,
-          0.045,
-          stage,
-          buildOrder,
-          [mx, my, mz],
-        );
-      }
-    }
-    return;
-  }
-
-  // soft_shingle: subtle horizontal architectural shingle courses
-  const shingleStep = 0.5;
-  for (let d = dMin + shingleStep; d < dMax - 0.12; d += shingleStep) {
-    const intervals = clipLineToPolygonXZ([dx * d, dz * d], [rx, rz], polygon);
-    for (const [r0, r1] of intervals) {
-      const r0c = r0 + 0.04;
-      const r1c = r1 - 0.04;
-      const len = r1c - r0c;
-      if (len < 0.2) continue;
-      const rMid = (r0c + r1c) * 0.5;
-      const mx = rx * rMid + dx * d;
-      const mz = rz * rMid + dz * d;
-      const my = yTopAt(mx, mz) + 0.005;
+  for (let r = rMin + seamSpacing * 0.5; r < rMax - 0.1; r += seamSpacing) {
+    const intervals = clipLineToPolygonXZ([rx * r, rz * r], [dx, dz], polygon);
+    for (const [d0, d1] of intervals) {
+      const d0c = d0 + 0.05;
+      const d1c = d1 - 0.05;
+      const slopeLen = (d1c - d0c) / Math.max(0.2, cosP);
+      if (slopeLen < 0.2) continue;
+      const dMid = (d0c + d1c) * 0.5;
+      const mx = rx * r + dx * dMid;
+      const mz = rz * r + dz * dMid;
+      const baseTopY = yTopAt(mx, mz);
+      const cx = mx + normalUp[0] * ribNormalOffset;
+      const cy = baseTopY + normalUp[1] * ribNormalOffset;
+      const cz = mz + normalUp[2] * ribNormalOffset;
       claddingBucket.addOrientedBox(
-        [mx, my, mz],
+        [cx, cy, cz],
         axisR,
         normalUp,
         axisD,
-        len,
-        0.01,
-        0.03,
+        ribWidth,
+        ribHeight,
+        slopeLen,
         stage,
         buildOrder,
-        [mx, my, mz],
+        [cx, cy, cz],
       );
     }
   }
 }
 
-function emitChimney(batcher: MeshBatcher, blueprint: HouseBlueprint): void {
+function emitChimney(batcher: MeshBatcher, blueprint: HouseBlueprint): FloorLevel {
   const stage = ASSEMBLY_STAGES.ROOF;
   const fallbackPos = polygonCentroid(blueprint.foundation.mainFootprint);
   const pos: Vec2 = blueprint.architecturalStyle.chimneyPosition ?? [
@@ -1521,14 +1583,30 @@ function emitChimney(batcher: MeshBatcher, blueprint: HouseBlueprint): void {
   const cx = pos[0];
   const cz = pos[1];
 
-  const roofY = evaluateRoofHeightAt(cx, cz, blueprint.roof, undefined, 0.5);
+  // Determine the governing roof plane & floor layer covering the chimney so 1-story annex chimneys
+  // (e.g. Junko rear sauna wing) stay anchored to layer 1 while main-roof chimneys stay on layer 2.
+  let bestRoofY: number | null = null;
+  let chimneyLayer: FloorLevel = 2;
+  for (const plane of blueprint.roof) {
+    if (pointInPolygonXZ(cx, cz, plane.footprintPolygon, 0.5)) {
+      const y = evaluateSingleRoofPlaneY(plane, cx, cz);
+      if (bestRoofY === null || y > bestRoofY) {
+        bestRoofY = y;
+        chimneyLayer = plane.belongsToFloorLayer ?? 2;
+      }
+    }
+  }
+
+  const roofY = bestRoofY ?? evaluateRoofHeightAt(cx, cz, blueprint.roof, undefined, 0.5);
   const baseRoofY =
     roofY ??
     blueprint.foundation.heightAboveGround +
       blueprint.floors.reduce((acc, f) => acc + f.wallHeight, 0) +
       1.2;
 
-  const yBottom = baseRoofY - 0.45;
+  // Seat chimney shaft base solidly down to Floor 1 slab level (or >= 1.8m below roof soffit) so NO chimney ever floats!
+  const floorAnchorY = blueprint.foundation.heightAboveGround + 0.08;
+  const yBottom = Math.max(0.05, Math.min(floorAnchorY, baseRoofY - 1.8));
   const yShaftTop = baseRoofY + 1.08;
   const shaftH = yShaftTop - yBottom;
   const anchor: Vec3 = [cx, yBottom, cz];
@@ -1555,4 +1633,6 @@ function emitChimney(batcher: MeshBatcher, blueprint: HouseBlueprint): void {
   // Dark metal weather cap
   metalBucket.addBox([cx, yShaftTop + 0.31, cz], 0.78, 0.04, 0.68, stage, 0.96, 0, anchor);
   metalBucket.addBox([cx, yShaftTop + 0.35, cz], 0.52, 0.05, 0.44, stage, 0.97, 0, anchor);
+
+  return chimneyLayer;
 }

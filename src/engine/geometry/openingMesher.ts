@@ -113,7 +113,22 @@ export function buildFloorOpeningsAndTrim(ctx: BuildOpeningsContext): void {
       continue;
     }
 
-    for (const opening of wall.openings) {
+    const sortedWallOpenings = [...wall.openings].sort(
+      (a, b) => a.offsetAlongWall - b.offsetAlongWall,
+    );
+
+    for (let opIdx = 0; opIdx < sortedWallOpenings.length; opIdx++) {
+      const opening = sortedWallOpenings[opIdx]!;
+      const prevOp = opIdx > 0 ? sortedWallOpenings[opIdx - 1]! : null;
+      const nextOp =
+        opIdx + 1 < sortedWallOpenings.length ? sortedWallOpenings[opIdx + 1]! : null;
+      const maxLeftCasingSpan = prevOp
+        ? Math.max(0.008, (opening.offsetAlongWall - (prevOp.offsetAlongWall + prevOp.width)) * 0.5 - 0.001)
+        : Infinity;
+      const maxRightCasingSpan = nextOp
+        ? Math.max(0.008, (nextOp.offsetAlongWall - (opening.offsetAlongWall + opening.width)) * 0.5 - 0.001)
+        : Infinity;
+
       const profile = getOpeningProfile(opening, floor.elevationY);
       const order = 0.05 + (openingCounter / totalOpenings) * 0.8;
       openingCounter++;
@@ -128,7 +143,16 @@ export function buildFloorOpeningsAndTrim(ctx: BuildOpeningsContext): void {
       switch (opening.kind) {
         case 'window':
         case 'panoramic':
-          emitWindowAssembly(targetBatcher, frame, profile, blueprint, config, order);
+          emitWindowAssembly(
+            targetBatcher,
+            frame,
+            profile,
+            blueprint,
+            config,
+            order,
+            maxLeftCasingSpan,
+            maxRightCasingSpan,
+          );
           break;
         case 'door_exterior':
           emitExteriorDoorAssembly(
@@ -141,6 +165,8 @@ export function buildFloorOpeningsAndTrim(ctx: BuildOpeningsContext): void {
             blueprint,
             config,
             order,
+            maxLeftCasingSpan,
+            maxRightCasingSpan,
           );
           break;
         case 'door_interior':
@@ -270,6 +296,8 @@ function emitWindowAssembly(
   blueprint: HouseBlueprint,
   config: HouseVisualConfig,
   buildOrder: number,
+  maxLeftCasingSpan = Infinity,
+  maxRightCasingSpan = Infinity,
 ): void {
   const { opening, s0, s1, yBot, maxTopY } = profile;
   const stage = ASSEMBLY_STAGES.OPENINGS_AND_RAILINGS;
@@ -481,12 +509,16 @@ function emitWindowAssembly(
     const extDepthNominal = casingStyle === 'eared_dark' ? 0.046 : 0.024;
     const extSillDepth = Math.max(0.076, extDepthNominal + 0.028);
     const extSillW = outSign * (frame.halfThickness + extSillDepth * 0.5 - 0.004);
+    const sillExtL = Math.min(0.06, maxLeftCasingSpan);
+    const sillExtR = Math.min(0.06, maxRightCasingSpan);
+    const extSillWTotal = width + sillExtL + sillExtR;
+    const extSillSMid = s0 - sillExtL + extSillWTotal * 0.5;
     batcher.bucket(sillRole).addOrientedBox(
-      wallPoint(frame, sMid, yBot + 0.013, extSillW),
+      wallPoint(frame, extSillSMid, yBot + 0.013, extSillW),
       axisT,
       axisU,
       axisN,
-      width + 0.12,
+      extSillWTotal,
       0.026,
       extSillDepth,
       stage,
@@ -496,12 +528,16 @@ function emitWindowAssembly(
 
     const intSillDepth = 0.056;
     const intSillW = -outSign * (frame.halfThickness + intSillDepth * 0.5 - 0.004);
+    const intExtL = Math.min(0.04, maxLeftCasingSpan);
+    const intExtR = Math.min(0.04, maxRightCasingSpan);
+    const intSillWTotal = width + intExtL + intExtR;
+    const intSillSMid = s0 - intExtL + intSillWTotal * 0.5;
     batcher.bucket('window_frame').addOrientedBox(
-      wallPoint(frame, sMid, yBot + 0.014, intSillW),
+      wallPoint(frame, intSillSMid, yBot + 0.014, intSillW),
       axisT,
       axisU,
       axisN,
-      width + 0.08,
+      intSillWTotal,
       0.028,
       intSillDepth,
       stage,
@@ -522,6 +558,8 @@ function emitWindowAssembly(
     stage,
     buildOrder + 0.08,
     anchor,
+    maxLeftCasingSpan,
+    maxRightCasingSpan,
   );
 }
 
@@ -536,6 +574,8 @@ function emitOpeningCasings(
   stage: number,
   buildOrder: number,
   anchor: Vec3,
+  maxLeftCasingSpan = Infinity,
+  maxRightCasingSpan = Infinity,
 ): void {
   const { s0, s1, yBot, leftTopY, rightTopY, apexTopY, isGableTriangle } = profile;
   const width = s1 - s0;
@@ -548,6 +588,15 @@ function emitOpeningCasings(
   const casingW = isEared ? 0.14 : casingStyle === 'minimal_modern' ? 0.055 : 0.085;
   const extDepth = isEared ? 0.044 : 0.024;
   const intDepth = 0.018;
+
+  // Clamp side casing projection against closely-spaced adjacent openings (e.g. Acacia 3-bay vitrazh)
+  // so neighboring window casings meet cleanly at the mullion midpoint with ZERO coplanar Z-fighting!
+  const leftOutExt = Math.min(casingW * 0.92, maxLeftCasingSpan);
+  const rightOutExt = Math.min(casingW * 0.92, maxRightCasingSpan);
+  const leftJambW = Math.max(0.014, Math.min(casingW, leftOutExt + casingW * 0.08));
+  const rightJambW = Math.max(0.014, Math.min(casingW, rightOutExt + casingW * 0.08));
+  const leftJambCenterS = s0 - leftOutExt + leftJambW * 0.5;
+  const rightJambCenterS = s1 + rightOutExt - rightJambW * 0.5;
 
   const sides: readonly { readonly sign: 1 | -1; readonly depth: number; readonly role: HouseMaterialRole; readonly ears: boolean }[] = [
     { sign: outSign, depth: extDepth, role: casingRole, ears: isEared },
@@ -567,11 +616,11 @@ function emitOpeningCasings(
     const leftH = leftTopY - yBot;
     if (leftH > 0.05) {
       bucket.addOrientedBox(
-        wallPoint(frame, s0 - casingW * 0.42, yBot + leftH * 0.5, wJamb),
+        wallPoint(frame, leftJambCenterS, yBot + leftH * 0.5, wJamb),
         axisT,
         axisU,
         axisN,
-        casingW,
+        leftJambW,
         leftH,
         jambDepth,
         stage,
@@ -584,11 +633,11 @@ function emitOpeningCasings(
     const rightH = rightTopY - yBot;
     if (rightH > 0.05) {
       bucket.addOrientedBox(
-        wallPoint(frame, s1 + casingW * 0.42, yBot + rightH * 0.5, wJamb),
+        wallPoint(frame, rightJambCenterS, yBot + rightH * 0.5, wJamb),
         axisT,
         axisU,
         axisN,
-        casingW,
+        rightJambW,
         rightH,
         jambDepth,
         stage,
@@ -597,16 +646,19 @@ function emitOpeningCasings(
       );
     }
 
-    // Top head trim following exact top profile (proud of jamb casings by +6mm)
+    // Top head trim following exact top profile (proud of jamb casings by +6mm, clamped between closely-spaced openings)
     const earExt = side.ears ? 0.145 : 0;
+    const headExtL = Math.min(casingW * 0.95 + earExt, maxLeftCasingSpan);
+    const headExtR = Math.min(casingW * 0.95 + earExt, maxRightCasingSpan);
     if (!isGableTriangle) {
       const ds = s1 - s0;
       const dy = rightTopY - leftTopY;
       const isFlat = Math.abs(dy) < 1e-3;
       if (isFlat) {
-        const headW = width + casingW * 1.9 + earExt * 2;
+        const headW = width + headExtL + headExtR;
+        const headSMid = s0 - headExtL + headW * 0.5;
         bucket.addOrientedBox(
-          wallPoint(frame, sMid, leftTopY + casingW * 0.45, wHead),
+          wallPoint(frame, headSMid, leftTopY + casingW * 0.45, wHead),
           axisT,
           axisU,
           axisN,
@@ -620,7 +672,7 @@ function emitOpeningCasings(
         // Signature Begonia stepped crown cornice cap on top of eared header!
         if (side.ears) {
           bucket.addOrientedBox(
-            wallPoint(frame, sMid, leftTopY + casingW * 1.15, wHead + side.sign * 0.008),
+            wallPoint(frame, headSMid, leftTopY + casingW * 1.15, wHead + side.sign * 0.008),
             axisT,
             axisU,
             axisN,
@@ -633,19 +685,20 @@ function emitOpeningCasings(
           );
         }
       } else {
-        // Sloped trapezoid top trim (e.g. Junko 2F gables)
+        // Sloped trapezoid top trim (e.g. Junko 2F gables & Acacia 2F bay sides)
         const len = Math.hypot(ds, dy) || 1;
-        const ext = casingW * 0.95 + earExt;
         const ux = ds / len;
         const uy = dy / len;
+        const extL = Math.min(casingW * 0.95 + earExt, maxLeftCasingSpan / Math.max(0.2, Math.abs(ux)));
+        const extR = Math.min(casingW * 0.95 + earExt, maxRightCasingSpan / Math.max(0.2, Math.abs(ux)));
         addWallSegmentBar(
           batcher,
           side.role,
           frame,
-          s0 - ux * ext,
-          leftTopY - uy * ext,
-          s1 + ux * ext,
-          rightTopY + uy * ext,
+          s0 - ux * extL,
+          leftTopY - uy * extL,
+          s1 + ux * extR,
+          rightTopY + uy * extR,
           wHead,
           casingW,
           headDepth,
@@ -657,16 +710,16 @@ function emitOpeningCasings(
       }
     } else {
       // Chevron gable triangle top trims (Acacia 2F bay)
-      const ext = casingW * 0.85;
       const dsL = sMid - s0;
       const dyL = apexTopY - leftTopY;
       const lenL = Math.hypot(dsL, dyL) || 1;
+      const extL = Math.min(casingW * 0.85, maxLeftCasingSpan / Math.max(0.2, Math.abs(dsL / lenL)));
       addWallSegmentBar(
         batcher,
         side.role,
         frame,
-        s0 - (dsL / lenL) * ext,
-        leftTopY - (dyL / lenL) * ext,
+        s0 - (dsL / lenL) * extL,
+        leftTopY - (dyL / lenL) * extL,
         sMid,
         apexTopY,
         wHead,
@@ -681,14 +734,15 @@ function emitOpeningCasings(
       const dsR = s1 - sMid;
       const dyR = rightTopY - apexTopY;
       const lenR = Math.hypot(dsR, dyR) || 1;
+      const extR = Math.min(casingW * 0.85, maxRightCasingSpan / Math.max(0.2, Math.abs(dsR / lenR)));
       addWallSegmentBar(
         batcher,
         side.role,
         frame,
         sMid,
         apexTopY,
-        s1 + (dsR / lenR) * ext,
-        rightTopY + (dyR / lenR) * ext,
+        s1 + (dsR / lenR) * extR,
+        rightTopY + (dyR / lenR) * extR,
         wHead,
         casingW,
         headDepth,
@@ -702,9 +756,12 @@ function emitOpeningCasings(
     // Bottom apron trim (with projecting lower ears for Begonia, proud of jambs by +6mm!)
     if (includeBottomApron) {
       const botEarExt = side.ears ? 0.088 : 0;
-      const apronW = width + casingW * 1.85 + botEarExt * 2;
+      const apronExtL = Math.min(casingW * 0.925 + botEarExt, maxLeftCasingSpan);
+      const apronExtR = Math.min(casingW * 0.925 + botEarExt, maxRightCasingSpan);
+      const apronW = width + apronExtL + apronExtR;
+      const apronSMid = s0 - apronExtL + apronW * 0.5;
       bucket.addOrientedBox(
-        wallPoint(frame, sMid, yBot - casingW * 0.45, wHead),
+        wallPoint(frame, apronSMid, yBot - casingW * 0.45, wHead),
         axisT,
         axisU,
         axisN,
@@ -733,6 +790,8 @@ function emitExteriorDoorAssembly(
   blueprint: HouseBlueprint,
   config: HouseVisualConfig,
   buildOrder: number,
+  maxLeftCasingSpan = Infinity,
+  maxRightCasingSpan = Infinity,
 ): void {
   const { opening, s0, s1, yBot, maxTopY } = profile;
   const stage = ASSEMBLY_STAGES.OPENINGS_AND_RAILINGS;
@@ -968,6 +1027,8 @@ function emitExteriorDoorAssembly(
     stage,
     buildOrder + 0.08,
     anchor,
+    maxLeftCasingSpan,
+    maxRightCasingSpan,
   );
 
   // Architectural up-down porch entry sconce housing beside Floor 1 exterior doors (zero GPU PointLight cost!)
@@ -1292,27 +1353,34 @@ function emitRailing(
   const bucket = batcher.bucket(role);
   const style = railing.style ?? 'balusters';
 
-  // End newel posts
-  const postS = 0.075;
+  // Deterministic Z-dominant micro-offset prevents coplanar Z-fighting at 90° porch/terrace railing corners
+  const isZDom = Math.abs(tz) > Math.abs(tx);
+  const cornerInset = isZDom ? 0.002 : 0;
+  const railYShift = isZDom ? -0.0015 : 0;
+
+  // End newel posts butt cleanly beneath top handrail (zero coplanar top face!)
+  const handrailH = 0.05;
+  const postS = 0.075 - cornerInset;
+  const postH = Math.max(0.1, h - handrailH + railYShift);
   bucket.addOrientedBox(
-    [railing.start[0], baseY + h * 0.5, railing.start[1]],
+    [railing.start[0], baseY + postH * 0.5, railing.start[1]],
     axisT,
     axisU,
     axisN,
     postS,
-    h,
+    postH,
     postS,
     stage,
     buildOrder,
     anchor,
   );
   bucket.addOrientedBox(
-    [railing.end[0], baseY + h * 0.5, railing.end[1]],
+    [railing.end[0], baseY + postH * 0.5, railing.end[1]],
     axisT,
     axisU,
     axisN,
     postS,
-    h,
+    postH,
     postS,
     stage,
     buildOrder,
@@ -1321,13 +1389,13 @@ function emitRailing(
 
   // Top handrail
   bucket.addOrientedBox(
-    [midX, baseY + h - 0.025, midZ],
+    [midX, baseY + h - handrailH * 0.5 + railYShift, midZ],
     axisT,
     axisU,
     axisN,
     len + 0.02,
-    0.05,
-    0.085,
+    handrailH - cornerInset,
+    0.085 - cornerInset,
     stage,
     buildOrder + 0.03,
     anchor,
@@ -1335,15 +1403,15 @@ function emitRailing(
 
   if (style === 'balusters') {
     // Bottom shoe rail
-    const bottomRailY = baseY + 0.095;
+    const bottomRailY = baseY + 0.095 + railYShift;
     bucket.addOrientedBox(
       [midX, bottomRailY, midZ],
       axisT,
       axisU,
       axisN,
       len,
-      0.04,
-      0.055,
+      0.04 - cornerInset,
+      0.055 - cornerInset,
       stage,
       buildOrder + 0.02,
       anchor,
@@ -1352,7 +1420,7 @@ function emitRailing(
     // Vertical balusters spaced every ~0.145m
     const innerLen = Math.max(0, len - postS * 1.4);
     const balCount = Math.max(1, Math.floor(innerLen / 0.145));
-    const balH = Math.max(0.1, h - 0.14);
+    const balH = Math.max(0.1, h - 0.145);
     const balCenterY = bottomRailY + 0.02 + balH * 0.5;
 
     for (let i = 1; i <= balCount; i++) {
@@ -1373,8 +1441,8 @@ function emitRailing(
   } else if (style === 'horizontal_slats') {
     // Modern horizontal timber slats (Acacia porch & loggia style)
     const slatCount = 4;
-    const yStart = baseY + 0.15;
-    const yEnd = baseY + h - 0.14;
+    const yStart = baseY + 0.15 + railYShift;
+    const yEnd = baseY + h - 0.14 + railYShift;
     for (let i = 0; i < slatCount; i++) {
       const ySlat = yStart + ((yEnd - yStart) * i) / (slatCount - 1);
       bucket.addOrientedBox(
@@ -1383,8 +1451,8 @@ function emitRailing(
         axisU,
         axisN,
         len,
-        0.075,
-        0.028,
+        0.075 - cornerInset,
+        0.028 - cornerInset,
         stage,
         buildOrder + 0.02,
         anchor,

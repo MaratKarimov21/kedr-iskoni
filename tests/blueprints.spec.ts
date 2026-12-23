@@ -358,15 +358,20 @@ describe('Catalog Blueprints — 1:1 Iskoni Architectural Fidelity', () => {
       return evaluateRoofPlaneY(p.ridgeOrAnchorPoint, p.slopeDirection, p.pitchDeg, x, z);
     };
 
-    // 1. Acacia valley: (0, -0.288) -> (±2.6321, 2.55)
+    // 1. Acacia valley: (0, 0.0001) -> (±2.30, 2.48) with flush level eave & matching 0.24m thickness
     const acaciaMainFront = getPlane(ACACIA_BLUEPRINT, 'acacia-roof-main-front');
+    const acaciaBayLeft = getPlane(ACACIA_BLUEPRINT, 'acacia-roof-bay-left');
+    const acaciaBayRight = getPlane(ACACIA_BLUEPRINT, 'acacia-roof-bay-right');
+    expect(acaciaMainFront.thickness).toBeCloseTo(0.24, 4);
+    expect(acaciaBayLeft.thickness).toBeCloseTo(0.24, 4);
+    expect(acaciaBayRight.thickness).toBeCloseTo(0.24, 4);
     expect(pointInPolygonXZ(0, 1.5, acaciaMainFront.footprintPolygon)).toBe(false);
     expect(pointInPolygonXZ(-1.2, 2.0, acaciaMainFront.footprintPolygon)).toBe(false);
     expect(pointInPolygonXZ(1.2, 2.0, acaciaMainFront.footprintPolygon)).toBe(false);
     for (const t of [0, 0.25, 0.5, 0.75, 1]) {
-      const xL = -2.6321 * t;
-      const xR = 2.6321 * t;
-      const z = -0.288 + (2.55 - -0.288) * t;
+      const xL = -2.3 * t;
+      const xR = 2.3 * t;
+      const z = 0.0001 + (2.48 - 0.0001) * t;
       expect(
         Math.abs(evalY(ACACIA_BLUEPRINT, 'acacia-roof-main-front', xL, z) - evalY(ACACIA_BLUEPRINT, 'acacia-roof-bay-left', xL, z)),
       ).toBeLessThan(0.001);

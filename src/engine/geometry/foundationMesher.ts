@@ -436,6 +436,7 @@ function emitEntrySteps(
   }
 
   // Solid architectural stone side cheek stringer walls running all the way down to Y = -0.12m
+  // Exact `treadD` step segments avoid coplanar side-face overlap between consecutive cheek blocks
   const cheekW = 0.085;
   for (const side of [-1, 1] as const) {
     const lx = side * (width * 0.5 + cheekW * 0.48);
@@ -450,7 +451,7 @@ function emitEntrySteps(
         axisZ,
         cheekW,
         wallH,
-        treadD + 0.004,
+        treadD,
         stage,
         buildOrder + 0.01,
         anchor,

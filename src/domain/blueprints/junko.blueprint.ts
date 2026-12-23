@@ -244,13 +244,14 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
             },
           ],
         },
-        // Rear 1-story sauna wing exterior perimeter
+        // Rear 1-story sauna wing exterior perimeter (extends cleanly up to lean-to sauna roof)
         {
           id: 'junko-f1-wall-sauna-right',
           start: [1.85, -2.87],
           end: [1.85, -5.59],
           role: 'exterior',
           pererubEnd: true,
+          extendsToRoof: true,
           openings: [
             {
               id: 'junko-f1-win-washroom',
@@ -273,6 +274,7 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           role: 'exterior',
           pererubStart: true,
           pererubEnd: true,
+          extendsToRoof: true,
           openings: [
             {
               id: 'junko-f1-door-rear-sauna',
@@ -295,6 +297,7 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           end: [-4.735, -2.87],
           role: 'exterior',
           pererubStart: true,
+          extendsToRoof: true,
           openings: [],
         },
         // Main core left exterior wall (Bedroom 1F + Bathroom 1F + Boiler)
@@ -356,6 +359,7 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           start: [-1.5, -5.59],
           end: [-1.5, -2.87],
           role: 'load_bearing',
+          extendsToRoof: true,
           openings: [
             {
               id: 'junko-f1-door-steam-room',
@@ -867,7 +871,7 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
       wallHeight: 1.65,
       slabThickness: 0.25,
       slabPolygon: JUNKO_F2_FOOTPRINT,
-      voidCutouts: [rectPolygon(-1.4, 0.45, -2.77, -0.05)],
+      voidCutouts: [rectPolygon(-1.43, 0.48, -2.8, -0.05)],
       walls: [
         // Front 2F gable wall (+Z): signature sloped trapezoid pair + tall narrow center window
         {
@@ -1356,13 +1360,14 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
       hasGutter: true,
     },
     // Rear 1-story sauna wing roof (lean-to slope notched for rear sauna porch cross-gable, belongsToFloorLayer: 1)
+    // Top edge tucks 4cm cleanly into rear 2F wall (z = -2.93) for watertight sealing across all 140..240mm wall systems.
     // Exact valley intersection: (-1.7069, -6.25) -> (0.25, -4.3987) -> (2.2069, -6.25)
     {
       id: 'junko-roof-sauna-wing',
       label: 'Кровля банного блока',
       footprintPolygon: [
-        [-5.35, -2.97],
-        [2.45, -2.97],
+        [-5.35, -2.93],
+        [2.45, -2.93],
         [2.45, -6.25],
         [2.2069, -6.25],
         [0.25, -4.3987],

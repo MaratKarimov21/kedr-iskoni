@@ -117,14 +117,17 @@ export function compileHouseGeometry(
   // 2. Floor 1 & Floor 2 walls, section caps, gable upper walls, openings, trim, slabs, stairs & furniture
   const floor1Batcher = new MeshBatcher();
   const floor1CapsBatcher = new MeshBatcher();
+  const floor1AnnexGableBatcher = new MeshBatcher();
   const floor2Batcher = new MeshBatcher();
   const floor2CapsBatcher = new MeshBatcher();
   const gableUpperBatcher = new MeshBatcher();
 
   for (const floor of blueprint.floors) {
     const isF1 = floor.level === 1;
+    const isF1Annex = isF1 && blueprint.specs.floors > 1;
     const floorBatcher = isF1 ? floor1Batcher : floor2Batcher;
     const capsBatcher = isF1 ? floor1CapsBatcher : floor2CapsBatcher;
+    const targetGableBatcher = isF1Annex ? floor1AnnexGableBatcher : gableUpperBatcher;
 
     buildFloorWalls({
       blueprint,
@@ -132,7 +135,7 @@ export function compileHouseGeometry(
       floor,
       floorBatcher,
       sectionCapBatcher: capsBatcher,
-      gableUpperBatcher,
+      gableUpperBatcher: targetGableBatcher,
     });
 
     buildFloorOpeningsAndTrim({
@@ -140,7 +143,7 @@ export function compileHouseGeometry(
       config,
       floor,
       floorBatcher,
-      gableUpperBatcher,
+      gableUpperBatcher: targetGableBatcher,
     });
 
     buildFloorInterior(floorBatcher, floor, blueprint.roof);
@@ -182,6 +185,22 @@ export function compileHouseGeometry(
     depthMaterial,
     ownedGeometries,
   });
+
+  // Floor-1 annex upper gable/cheek walls (e.g. Junko rear 1-story sauna wing) attach into `roof`
+  // with `belongsToFloorLayer = 1` so they stay sealed in EXTERIOR & FLOORPLAN_F2 and lift with the annex roof in FLOORPLAN_F1!
+  const floor1AnnexGables = new THREE.Group();
+  floor1AnnexGables.name = 'roof_floor1_annex_gables';
+  floor1AnnexGables.userData.belongsToFloorLayer = 1;
+  const annexGeos = floor1AnnexGableBatcher.flushToGroup(
+    floor1AnnexGables,
+    getMaterial,
+    depthMaterial,
+    'floor1_annex_gables',
+  );
+  if (annexGeos.length > 0) {
+    ownedGeometries.push(...annexGeos);
+    roof.add(floor1AnnexGables);
+  }
 
   // 4. Warm 2700K central interior light, ceiling fixtures & porch-entry sconce glow
   buildInteriorLights(
