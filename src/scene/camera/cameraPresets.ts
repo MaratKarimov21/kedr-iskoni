@@ -55,12 +55,73 @@ export interface CameraPresetSpec {
   readonly polarRotateSpeed: number;
 }
 
+export interface CameraViewportSize {
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface CameraPresetInput {
   readonly mode: SceneMode;
   readonly selectedHouseId: CatalogHouseId | null;
   readonly activeFloorView: FloorLevel;
   readonly activePovPortalId: string | null;
   readonly customParams: CustomBuilderParams;
+  readonly viewport?: CameraViewportSize;
+}
+
+/** Detects portrait / narrow mobile screens where framing needs wider distance & upper-62% elevation. */
+export function isPortraitMobileViewport(viewport?: CameraViewportSize): boolean {
+  if (!viewport || viewport.width <= 0 || viewport.height <= 0) {
+    return false;
+  }
+  return viewport.width < 768 || viewport.width / viewport.height < 0.88;
+}
+
+/**
+ * Adapts desktop camera poses cleanly for portrait mobile screens (`width < 768` or `aspect < 0.88`):
+ * widens distance (`1.35×` wide street, `1.26×` houses/floorplans) and shifts `target.y` slightly
+ * downward (`-1.1m` in exterior modes) so the house sits cleanly in the upper `62%` above mobile HUD sheets.
+ */
+function applyPortraitMobileFraming(
+  preset: CameraPresetSpec,
+  mode: SceneMode,
+  viewport?: CameraViewportSize,
+): CameraPresetSpec {
+  if (!isPortraitMobileViewport(viewport) || mode === 'HOUSE_POV') {
+    return preset;
+  }
+
+  const isWideStreet = mode === 'STREET_OVERVIEW';
+  const isExteriorMode =
+    mode === 'STREET_OVERVIEW' ||
+    mode === 'HOUSE_EXTERIOR' ||
+    mode === 'CUSTOM_PLOT_BUILDER';
+
+  const distScale = isWideStreet ? 1.35 : 1.26;
+  const targetYShift = isExteriorMode ? -1.1 : 0;
+
+  const dx = preset.position[0] - preset.target[0];
+  const dy = preset.position[1] - preset.target[1];
+  const dz = preset.position[2] - preset.target[2];
+
+  const target: Vec3 = [
+    preset.target[0],
+    preset.target[1] + targetYShift,
+    preset.target[2],
+  ];
+  const position: Vec3 = [
+    target[0] + dx * distScale,
+    Math.max(1.8, target[1] + dy * distScale),
+    target[2] + dz * distScale,
+  ];
+
+  return {
+    ...preset,
+    position,
+    target,
+    dollyBaseDist: preset.dollyBaseDist * distScale,
+    maxDistance: Math.max(preset.maxDistance, Math.ceil(preset.maxDistance * distScale)),
+  };
 }
 
 const EXTERIOR_HOUSE_PRESETS: Readonly<
@@ -157,7 +218,7 @@ function resolveActivePovPortal(
  * Resolves the target cinematic camera pose, FOV, and `<CameraControls>` constraints
  * for every `SceneMode` in the «Кедр × Искони» state machine.
  */
-export function resolveCameraPreset(input: CameraPresetInput): CameraPresetSpec {
+function resolveDesktopCameraPreset(input: CameraPresetInput): CameraPresetSpec {
   const { mode, selectedHouseId, activeFloorView, activePovPortalId, customParams } = input;
 
   switch (mode) {
@@ -261,7 +322,7 @@ export function resolveCameraPreset(input: CameraPresetInput): CameraPresetSpec 
       const portal = resolveActivePovPortal(blueprint, activePovPortalId, activeFloorView);
 
       if (!portal) {
-        return resolveCameraPreset({
+        return resolveDesktopCameraPreset({
           ...input,
           mode: isCustom ? 'CUSTOM_PLOT_BUILDER' : 'HOUSE_EXTERIOR',
         });
@@ -377,6 +438,16 @@ export function resolveCameraPreset(input: CameraPresetInput): CameraPresetSpec 
       };
     }
   }
+}
+
+/**
+ * Resolves the target cinematic camera pose, FOV, and `<CameraControls>` constraints
+ * for every `SceneMode` in the «Кедр × Искони» state machine, with automatic portrait
+ * mobile framing adaptation when `input.viewport` is narrow/portrait.
+ */
+export function resolveCameraPreset(input: CameraPresetInput): CameraPresetSpec {
+  const basePreset = resolveDesktopCameraPreset(input);
+  return applyPortraitMobileFraming(basePreset, input.mode, input.viewport);
 }
 
 /**

@@ -10,15 +10,42 @@ import {
   TAN_HALF_EXTERIOR_FOV,
   buildCameraTransitionKey,
   computeDollyZoomDistance,
+  isPortraitMobileViewport,
   resolveCameraPreset,
 } from './cameraPresets';
-import type { CameraPresetSpec } from './cameraPresets';
+import type { CameraPresetSpec, CameraViewportSize } from './cameraPresets';
+
+interface KedrCameraControlApi {
+  rotateByDeg: (deg: number) => void;
+  zoomBy: (delta: number) => void;
+  resetView: () => void;
+}
+
+type KedrCameraWindow = Window & {
+  __kedrCameraControl?: KedrCameraControlApi;
+};
+
+/** Applies explicit desktop mouse, MacBook trackpad, and mobile multi-touch bindings. */
+function applyExplicitControlBindings(controls: CameraControlsImpl): void {
+  controls.mouseButtons.left = CameraControlsImpl.ACTION.ROTATE;
+  controls.mouseButtons.middle = CameraControlsImpl.ACTION.DOLLY;
+  controls.mouseButtons.right = CameraControlsImpl.ACTION.TRUCK;
+  controls.mouseButtons.wheel = CameraControlsImpl.ACTION.DOLLY;
+
+  controls.touches.one = CameraControlsImpl.ACTION.TOUCH_ROTATE;
+  controls.touches.two = CameraControlsImpl.ACTION.TOUCH_DOLLY_TRUCK;
+  controls.touches.three = CameraControlsImpl.ACTION.TOUCH_TRUCK;
+}
 
 /**
  * Master cinematic camera choreographer built around `@react-three/drei`'s `<CameraControls>`.
  *
  * Delivers:
  * - Silky transitions (`smoothTime = 0.58..0.72`) across all 8 `SceneMode` states;
+ * - Intuitive MacBook trackpad controls (2-finger horizontal swipe orbits smoothly,
+ *   `Shift + 2-finger scroll` or `Shift + left-drag` pans cleanly, vertical scroll & pinch zoom);
+ * - Responsive mobile multi-touch bindings & automatic portrait upper-62% framing above bottom sheets;
+ * - On-screen camera API (`window.__kedrCameraControl`) for `↺ / ↻ / + / − / Сброс` HUD controls;
  * - True Vertigo / Dolly-Zoom FOV morphing (`40° <-> 19°`) with synchronized distance compensation
  *   `d = baseDist * (tan(20°) / tan(fov / 2))` for zero-distortion 1:1 architectural floorplans;
  * - Subtle pointer depth parallax (`±0.6m`) in `STREET_OVERVIEW` when the user isn't dragging;
@@ -26,13 +53,17 @@ import type { CameraPresetSpec } from './cameraPresets';
  */
 export function CameraRig() {
   const controlsRef = useRef<CameraControlsImpl>(null);
-  const { camera, gl } = useThree();
+  const { camera, gl, size } = useThree();
 
   const mode = useSceneStore((s) => s.mode);
   const selectedHouseId = useSceneStore((s) => s.selectedHouseId);
   const activeFloorView = useSceneStore((s) => s.activeFloorView);
   const activePovPortalId = useSceneStore((s) => s.activePovPortalId);
   const customParams = useSceneStore((s) => s.customParams);
+
+  const viewportRef = useRef<CameraViewportSize>({ width: size.width, height: size.height });
+  viewportRef.current = { width: size.width, height: size.height };
+  const isPortraitMobile = isPortraitMobileViewport(size);
 
   const transitionKey = useMemo(
     () =>
@@ -57,8 +88,10 @@ export function CameraRig() {
   const pointerNdcRef = useRef(new THREE.Vector2(0, 0));
   const parallaxOffsetRef = useRef(new THREE.Vector2(0, 0));
 
+  // MacBook Trackpad smart wheel/swipe + Shift+Left-Drag pan + pointer parallax listeners
   useEffect(() => {
     const domEl = gl.domElement;
+
     const handlePointerMove = (e: PointerEvent) => {
       const rect = domEl.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
@@ -70,18 +103,137 @@ export function CameraRig() {
       );
     };
 
-    const handleWheel = () => {
-      // Immediately hand distance authority back to user wheel-zoom if they scroll mid-transition
+    // Capture phase runs BEFORE camera-controls' own bubble-phase pointerdown so Shift+Left-Drag pans on first try
+    const handlePointerDownCapture = (e: PointerEvent) => {
+      const controls = controlsRef.current;
+      if (!controls) return;
+      const canTruck = (activePresetRef.current?.truckSpeed ?? 1) > 0;
+      controls.mouseButtons.left =
+        e.shiftKey && canTruck
+          ? CameraControlsImpl.ACTION.TRUCK
+          : CameraControlsImpl.ACTION.ROTATE;
+    };
+
+    const restoreLeftButtonRotate = () => {
+      const controls = controlsRef.current;
+      if (controls) {
+        controls.mouseButtons.left = CameraControlsImpl.ACTION.ROTATE;
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        restoreLeftButtonRotate();
+      }
+    };
+
+    // Capture phase intercepts Shift+scroll pan & horizontal 2-finger trackpad orbit before camera-controls' dolly
+    const handleWheelCapture = (e: WheelEvent) => {
+      // Immediately hand distance authority back to user scroll/zoom if they scroll mid-transition
       isDollyZoomMorphingRef.current = false;
+
+      const controls = controlsRef.current;
+      if (!controls) return;
+      const preset = activePresetRef.current;
+
+      // 1. Shift + two-finger scroll -> smooth architectural pan (truck)
+      if (e.shiftKey) {
+        if (!preset || preset.truckSpeed > 0) {
+          void controls.truck(e.deltaX * 0.012, e.deltaY * 0.012, false);
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+
+      // 2. Dominant horizontal two-finger MacBook trackpad swipe -> smooth horizontal 360° orbit
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15 &&
+        Math.abs(e.deltaX) > 1.5
+      ) {
+        void controls.rotate(-e.deltaX * 0.0042, 0, false);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+
+      // 3. Vertical scroll & trackpad pinch (e.ctrlKey) fall through smoothly to CameraControls DOLLY
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    domEl.addEventListener('wheel', handleWheel, { passive: true });
+    window.addEventListener('pointerup', restoreLeftButtonRotate, { passive: true });
+    window.addEventListener('keyup', handleKeyUp, { passive: true });
+    window.addEventListener('blur', restoreLeftButtonRotate);
+    domEl.addEventListener('pointerdown', handlePointerDownCapture, { capture: true });
+    domEl.addEventListener('wheel', handleWheelCapture, { passive: false, capture: true });
+
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
-      domEl.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('pointerup', restoreLeftButtonRotate);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', restoreLeftButtonRotate);
+      domEl.removeEventListener('pointerdown', handlePointerDownCapture, { capture: true });
+      domEl.removeEventListener('wheel', handleWheelCapture, { capture: true });
     };
   }, [gl.domElement]);
+
+  // Register on-screen HUD camera pad API (`↺`, `↻`, `+`, `−`, `Сброс`)
+  useEffect(() => {
+    const api: KedrCameraControlApi = {
+      rotateByDeg: (deg: number) => {
+        const controls = controlsRef.current;
+        if (!controls || !Number.isFinite(deg)) return;
+        void controls.rotate(THREE.MathUtils.degToRad(deg), 0, true);
+      },
+      zoomBy: (delta: number) => {
+        const controls = controlsRef.current;
+        if (!controls || !Number.isFinite(delta)) return;
+        isDollyZoomMorphingRef.current = false;
+        void controls.dolly(delta, true);
+      },
+      resetView: () => {
+        const controls = controlsRef.current;
+        if (!controls) return;
+        const state = useSceneStore.getState();
+        const preset = resolveCameraPreset({
+          mode: state.mode,
+          selectedHouseId: state.selectedHouseId,
+          activeFloorView: state.activeFloorView,
+          activePovPortalId: state.activePovPortalId,
+          customParams: state.customParams,
+          viewport: viewportRef.current,
+        });
+
+        activePresetRef.current = preset;
+        isDollyZoomMorphingRef.current = false;
+        applyExplicitControlBindings(controls);
+        controls.smoothTime = preset.smoothTime;
+        controls.minDistance = preset.minDistance;
+        controls.maxDistance = preset.maxDistance;
+        parallaxOffsetRef.current.set(0, 0);
+        void controls.setFocalOffset(0, 0, 0, true);
+        void controls.setLookAt(
+          preset.position[0],
+          preset.position[1],
+          preset.position[2],
+          preset.target[0],
+          preset.target[1],
+          preset.target[2],
+          true,
+        );
+      },
+    };
+
+    const win = window as KedrCameraWindow;
+    win.__kedrCameraControl = api;
+    return () => {
+      if (win.__kedrCameraControl === api) {
+        delete win.__kedrCameraControl;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -94,6 +246,7 @@ export function CameraRig() {
       activeFloorView: state.activeFloorView,
       activePovPortalId: state.activePovPortalId,
       customParams: state.customParams,
+      viewport: viewportRef.current,
     });
 
     const prevPreset = activePresetRef.current;
@@ -101,6 +254,8 @@ export function CameraRig() {
 
     const isFirstMount = !hasInitializedRef.current;
     hasInitializedRef.current = true;
+
+    applyExplicitControlBindings(controls);
 
     controls.smoothTime = preset.smoothTime;
     controls.draggingSmoothTime = 0.14;
@@ -166,7 +321,7 @@ export function CameraRig() {
       preset.target[2],
       !isFirstMount,
     );
-  }, [transitionKey, camera]);
+  }, [transitionKey, isPortraitMobile, camera]);
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
@@ -223,17 +378,12 @@ export function CameraRig() {
       }
     }
 
-    // 2. Subtle mouse pointer parallax (±0.6m) in STREET_OVERVIEW when user isn't dragging
+    // 2. Subtle mouse pointer parallax (±0.6m) in STREET_OVERVIEW when user isn't dragging (desktop only)
     const isActivelyControlling =
       isUserDraggingRef.current || controls.currentAction !== CameraControlsImpl.ACTION.NONE;
-    const targetParallaxX =
-      preset.enableStreetParallax && !isActivelyControlling
-        ? pointerNdcRef.current.x * STREET_PARALLAX_MAX_X_M
-        : 0;
-    const targetParallaxY =
-      preset.enableStreetParallax && !isActivelyControlling
-        ? pointerNdcRef.current.y * STREET_PARALLAX_MAX_Y_M
-        : 0;
+    const parallaxEnabled = preset.enableStreetParallax && !isPortraitMobile && !isActivelyControlling;
+    const targetParallaxX = parallaxEnabled ? pointerNdcRef.current.x * STREET_PARALLAX_MAX_X_M : 0;
+    const targetParallaxY = parallaxEnabled ? pointerNdcRef.current.y * STREET_PARALLAX_MAX_Y_M : 0;
 
     const pxDiff = Math.abs(parallaxOffsetRef.current.x - targetParallaxX);
     const pyDiff = Math.abs(parallaxOffsetRef.current.y - targetParallaxY);

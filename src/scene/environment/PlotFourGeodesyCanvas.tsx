@@ -177,7 +177,10 @@ function createPlotSignTexture(isHovered: boolean): THREE.Texture {
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 8;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = 16;
       tex.needsUpdate = true;
       return tex;
     }
@@ -218,6 +221,10 @@ function createAxisBadgeTexture(label: string): THREE.Texture {
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = 16;
       tex.needsUpdate = true;
       return tex;
     }
@@ -249,7 +256,10 @@ function createGroundCalloutTexture(text: string, accentHex: string): THREE.Text
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = 16;
       tex.needsUpdate = true;
       return tex;
     }

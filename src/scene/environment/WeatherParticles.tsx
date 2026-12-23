@@ -1,6 +1,6 @@
 import { useFrame } from '@react-three/fiber';
 import { damp } from 'maath/easing';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { QualityTier } from '../../contracts';
 import { GlobalSeasonalUniforms } from '../../engine/materials';
@@ -260,6 +260,11 @@ export function WeatherParticles() {
   const qualityTier = useSceneStore((s) => s.qualityTier);
   const mult = qualityCountMultiplier(qualityTier);
 
+  const heroSnowMeshRef = useRef<THREE.Mesh>(null);
+  const mistSnowMeshRef = useRef<THREE.Mesh>(null);
+  const leavesMeshRef = useRef<THREE.Mesh>(null);
+  const hasInitializedFrameRef = useRef(false);
+
   const heroSnowGeo = useMemo(
     () => buildSnowInstancedGeometry(HERO_SNOW_MAX, [88, 17, 64], 0.046, 4101),
     [],
@@ -284,14 +289,23 @@ export function WeatherParticles() {
     };
   }, [heroSnowGeo, mistSnowGeo, autumnLeavesGeo]);
 
+  // Initialize particle opacity directly from active season so `#cfg` links in Autumn/Summer start with 0 snow immediately
+  const initialMountFlags = useMemo(() => {
+    const s = useSceneStore.getState();
+    return {
+      snowActive: s.precipitationEnabled && s.season === 'winter',
+      leavesActive: s.precipitationEnabled && s.season === 'autumn',
+    };
+  }, []);
+
   const heroSnowUniforms = useMemo(
     () => ({
       uTime: GlobalSeasonalUniforms.uTime,
       uInteriorGlow: GlobalSeasonalUniforms.uInteriorGlow,
       uBoxSpan: { value: new THREE.Vector3(88, 17, 64) },
-      uLayerOpacity: { value: 0.84 },
+      uLayerOpacity: { value: initialMountFlags.snowActive ? 0.84 : 0.0 },
     }),
-    [],
+    [initialMountFlags.snowActive],
   );
 
   const mistSnowUniforms = useMemo(
@@ -299,18 +313,18 @@ export function WeatherParticles() {
       uTime: GlobalSeasonalUniforms.uTime,
       uInteriorGlow: GlobalSeasonalUniforms.uInteriorGlow,
       uBoxSpan: { value: new THREE.Vector3(124, 23, 88) },
-      uLayerOpacity: { value: 0.52 },
+      uLayerOpacity: { value: initialMountFlags.snowActive ? 0.52 : 0.0 },
     }),
-    [],
+    [initialMountFlags.snowActive],
   );
 
   const leavesUniforms = useMemo(
     () => ({
       uTime: GlobalSeasonalUniforms.uTime,
       uInteriorGlow: GlobalSeasonalUniforms.uInteriorGlow,
-      uLeafOpacity: { value: 0.0 },
+      uLeafOpacity: { value: initialMountFlags.leavesActive ? 0.94 : 0.0 },
     }),
-    [],
+    [initialMountFlags.leavesActive],
   );
 
   useFrame((_, delta) => {
@@ -320,15 +334,50 @@ export function WeatherParticles() {
     const snowTarget = precipitationEnabled && season === 'winter' ? 1.0 : 0.0;
     const leafTarget = precipitationEnabled && season === 'autumn' ? 0.94 : 0.0;
 
-    damp(heroSnowUniforms.uLayerOpacity, 'value', snowTarget * 0.84, 0.35, dt);
-    damp(mistSnowUniforms.uLayerOpacity, 'value', snowTarget * 0.52, 0.35, dt);
-    damp(leavesUniforms.uLeafOpacity, 'value', leafTarget, 0.38, dt);
+    if (!hasInitializedFrameRef.current) {
+      // Snap on frame 0 after URL hash hydration so non-winter `#cfg=` links show 0.0 snow immediately
+      hasInitializedFrameRef.current = true;
+      heroSnowUniforms.uLayerOpacity.value = snowTarget * 0.84;
+      mistSnowUniforms.uLayerOpacity.value = snowTarget * 0.52;
+      leavesUniforms.uLeafOpacity.value = leafTarget;
+    } else {
+      // Fast 0.14s snow clear so switching to Autumn/Spring/Summer leaves zero lingering white snow dots
+      damp(heroSnowUniforms.uLayerOpacity, 'value', snowTarget * 0.84, 0.14, dt);
+      damp(mistSnowUniforms.uLayerOpacity, 'value', snowTarget * 0.52, 0.14, dt);
+      damp(leavesUniforms.uLeafOpacity, 'value', leafTarget, 0.24, dt);
+    }
+
+    if (snowTarget === 0 && heroSnowUniforms.uLayerOpacity.value <= 0.015) {
+      heroSnowUniforms.uLayerOpacity.value = 0;
+    }
+    if (snowTarget === 0 && mistSnowUniforms.uLayerOpacity.value <= 0.015) {
+      mistSnowUniforms.uLayerOpacity.value = 0;
+    }
+    if (leafTarget === 0 && leavesUniforms.uLeafOpacity.value <= 0.015) {
+      leavesUniforms.uLeafOpacity.value = 0;
+    }
+
+    if (heroSnowMeshRef.current) {
+      heroSnowMeshRef.current.visible = heroSnowUniforms.uLayerOpacity.value > 0.015;
+    }
+    if (mistSnowMeshRef.current) {
+      mistSnowMeshRef.current.visible = mistSnowUniforms.uLayerOpacity.value > 0.015;
+    }
+    if (leavesMeshRef.current) {
+      leavesMeshRef.current.visible = leavesUniforms.uLeafOpacity.value > 0.015;
+    }
   });
 
   return (
     <group name="kedr-weather-particles">
       {/* Layer 1: Foreground/Midground fluffy flakes catching 2700K amber lantern glow */}
-      <mesh geometry={heroSnowGeo} frustumCulled={false} renderOrder={25}>
+      <mesh
+        ref={heroSnowMeshRef}
+        geometry={heroSnowGeo}
+        visible={initialMountFlags.snowActive}
+        frustumCulled={false}
+        renderOrder={25}
+      >
         <shaderMaterial
           vertexShader={SNOW_VERTEX_SHADER}
           fragmentShader={SNOW_FRAGMENT_SHADER}
@@ -340,7 +389,13 @@ export function WeatherParticles() {
       </mesh>
 
       {/* Layer 2: Distant atmospheric Blue Hour snow mist */}
-      <mesh geometry={mistSnowGeo} frustumCulled={false} renderOrder={24}>
+      <mesh
+        ref={mistSnowMeshRef}
+        geometry={mistSnowGeo}
+        visible={initialMountFlags.snowActive}
+        frustumCulled={false}
+        renderOrder={24}
+      >
         <shaderMaterial
           vertexShader={SNOW_VERTEX_SHADER}
           fragmentShader={SNOW_FRAGMENT_SHADER}
@@ -352,7 +407,13 @@ export function WeatherParticles() {
       </mesh>
 
       {/* Autumn: Tumbling golden October birch leaves */}
-      <mesh geometry={autumnLeavesGeo} frustumCulled={false} renderOrder={23}>
+      <mesh
+        ref={leavesMeshRef}
+        geometry={autumnLeavesGeo}
+        visible={initialMountFlags.leavesActive}
+        frustumCulled={false}
+        renderOrder={23}
+      >
         <shaderMaterial
           vertexShader={LEAVES_VERTEX_SHADER}
           fragmentShader={LEAVES_FRAGMENT_SHADER}
