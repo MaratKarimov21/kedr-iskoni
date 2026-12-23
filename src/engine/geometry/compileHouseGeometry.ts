@@ -183,8 +183,14 @@ export function compileHouseGeometry(
     ownedGeometries,
   });
 
-  // 4. Warm 2700K interior lights & ceiling light fixtures
-  buildInteriorLights(interiorLights, blueprint.floors, ceilingFixtureMaterial, ownedGeometries);
+  // 4. Warm 2700K central interior light, ceiling fixtures & porch-entry sconce glow
+  buildInteriorLights(
+    interiorLights,
+    blueprint.floors,
+    config,
+    ceilingFixtureMaterial,
+    ownedGeometries,
+  );
 
   // 5. Compute tight local-space bounding box covering all visible structural meshes
   root.updateMatrixWorld(true);

@@ -346,6 +346,135 @@ describe('Catalog Blueprints — 1:1 Iskoni Architectural Fidelity', () => {
     expect(bp.roof.filter((p) => p.belongsToFloorLayer === 1).length).toBeGreaterThanOrEqual(5);
   });
 
+  it('matches cross-gable roof valley equations to < 1mm and eliminates co-layer roof overlaps across all catalog & custom houses', () => {
+    const getPlane = (bp: HouseBlueprint, id: string) => {
+      const plane = bp.roof.find((p) => p.id === id);
+      expect(plane, `Missing roof plane ${id}`).toBeDefined();
+      return plane!;
+    };
+
+    const evalY = (bp: HouseBlueprint, id: string, x: number, z: number) => {
+      const p = getPlane(bp, id);
+      return evaluateRoofPlaneY(p.ridgeOrAnchorPoint, p.slopeDirection, p.pitchDeg, x, z);
+    };
+
+    // 1. Acacia valley: (0, -0.288) -> (±2.6321, 2.55)
+    const acaciaMainFront = getPlane(ACACIA_BLUEPRINT, 'acacia-roof-main-front');
+    expect(pointInPolygonXZ(0, 1.5, acaciaMainFront.footprintPolygon)).toBe(false);
+    expect(pointInPolygonXZ(-1.2, 2.0, acaciaMainFront.footprintPolygon)).toBe(false);
+    expect(pointInPolygonXZ(1.2, 2.0, acaciaMainFront.footprintPolygon)).toBe(false);
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const xL = -2.6321 * t;
+      const xR = 2.6321 * t;
+      const z = -0.288 + (2.55 - -0.288) * t;
+      expect(
+        Math.abs(evalY(ACACIA_BLUEPRINT, 'acacia-roof-main-front', xL, z) - evalY(ACACIA_BLUEPRINT, 'acacia-roof-bay-left', xL, z)),
+      ).toBeLessThan(0.001);
+      expect(
+        Math.abs(evalY(ACACIA_BLUEPRINT, 'acacia-roof-main-front', xR, z) - evalY(ACACIA_BLUEPRINT, 'acacia-roof-bay-right', xR, z)),
+      ).toBeLessThan(0.001);
+    }
+
+    // 2. Begonia front & rear porch valleys: (0, ±2.2553) -> (±2.2897, ±4.545)
+    const begMainFront = getPlane(BEGONIA_BLUEPRINT, 'begonia-roof-main-front');
+    const begMainRear = getPlane(BEGONIA_BLUEPRINT, 'begonia-roof-main-rear');
+    expect(pointInPolygonXZ(0, 4.0, begMainFront.footprintPolygon)).toBe(false);
+    expect(pointInPolygonXZ(0, -4.0, begMainRear.footprintPolygon)).toBe(false);
+    for (const t of [0, 0.5, 1]) {
+      const xL = -2.2897 * t;
+      const xR = 2.2897 * t;
+      const zF = 2.2553 + (4.545 - 2.2553) * t;
+      expect(
+        Math.abs(evalY(BEGONIA_BLUEPRINT, 'begonia-roof-main-front', xL, zF) - evalY(BEGONIA_BLUEPRINT, 'begonia-roof-porch-front-left', xL, zF)),
+      ).toBeLessThan(0.001);
+      expect(
+        Math.abs(evalY(BEGONIA_BLUEPRINT, 'begonia-roof-main-rear', xR, -zF) - evalY(BEGONIA_BLUEPRINT, 'begonia-roof-porch-rear-right', xR, -zF)),
+      ).toBeLessThan(0.001);
+    }
+
+    // 3. Junko rear sauna wing valley: (0.25, -4.3987) -> (-1.7069 / 2.2069, -6.25)
+    const junkoSaunaRoof = getPlane(JUNKO_BLUEPRINT, 'junko-roof-sauna-wing');
+    expect(pointInPolygonXZ(0.25, -5.8, junkoSaunaRoof.footprintPolygon)).toBe(false);
+    for (const t of [0, 0.5, 1]) {
+      const xL = 0.25 + (-1.7069 - 0.25) * t;
+      const xR = 0.25 + (2.2069 - 0.25) * t;
+      const z = -4.3987 + (-6.25 - -4.3987) * t;
+      expect(
+        Math.abs(evalY(JUNKO_BLUEPRINT, 'junko-roof-sauna-wing', xL, z) - evalY(JUNKO_BLUEPRINT, 'junko-roof-porch-rear-left', xL, z)),
+      ).toBeLessThan(0.001);
+      expect(
+        Math.abs(evalY(JUNKO_BLUEPRINT, 'junko-roof-sauna-wing', xR, z) - evalY(JUNKO_BLUEPRINT, 'junko-roof-porch-rear-right', xR, z)),
+      ).toBeLessThan(0.001);
+    }
+
+    // 4. Verify zero co-layer interior XZ overlaps across all 3 catalog houses + 1F/2F custom roofs
+    const blueprintsToAudit: HouseBlueprint[] = [
+      ...CATALOG_BLUEPRINT_LIST,
+      generateCustomBlueprint({ ...BASE_CUSTOM_PARAMS, floors: 1, roofStyle: 'gable' }),
+      generateCustomBlueprint({ ...BASE_CUSTOM_PARAMS, floors: 1, roofStyle: 'hip' }),
+      generateCustomBlueprint({ ...BASE_CUSTOM_PARAMS, floors: 1, roofStyle: 'shed' }),
+      generateCustomBlueprint({ ...BASE_CUSTOM_PARAMS, floors: 2, roofStyle: 'gable' }),
+      generateCustomBlueprint({ ...BASE_CUSTOM_PARAMS, floors: 2, roofStyle: 'hip' }),
+    ];
+
+    const pointStrictlyInside = (x: number, z: number, poly: readonly (readonly [number, number])[]) => {
+      if (!pointInPolygonXZ(x, z, poly)) return false;
+      // Exclude points within 5cm of polygon edges (shared ridge/valley seams)
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        const vx = b[0] - a[0];
+        const vz = b[1] - a[1];
+        const lenSq = vx * vx + vz * vz;
+        const proj = lenSq > 1e-8 ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (z - a[1]) * vz) / lenSq)) : 0;
+        if (Math.hypot(x - (a[0] + proj * vx), z - (a[1] + proj * vz)) < 0.05) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    for (const bp of blueprintsToAudit) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of bp.roof) {
+        for (const [x, z] of p.footprintPolygon) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+      }
+
+      for (let x = minX + 0.17; x < maxX; x += 0.35) {
+        for (let z = minZ + 0.17; z < maxZ; z += 0.35) {
+          const hitPlanes = bp.roof.filter((p) => pointStrictlyInside(x, z, p.footprintPolygon));
+          for (let i = 0; i < hitPlanes.length; i++) {
+            for (let j = i + 1; j < hitPlanes.length; j++) {
+              const a = hitPlanes[i]!;
+              const b = hitPlanes[j]!;
+              const layerA = a.belongsToFloorLayer ?? 2;
+              const layerB = b.belongsToFloorLayer ?? 2;
+              const yA = evaluateRoofPlaneY(a.ridgeOrAnchorPoint, a.slopeDirection, a.pitchDeg, x, z);
+              const yB = evaluateRoofPlaneY(b.ridgeOrAnchorPoint, b.slopeDirection, b.pitchDeg, x, z);
+              // Same-layer roof planes must NEVER overlap in XZ, and cross-layer roofs must stay vertically separated (> 0.25m)
+              expect(
+                layerA === layerB,
+                `${bp.id}: same-layer roof overlap between ${a.id} and ${b.id} at (${x.toFixed(2)}, ${z.toFixed(2)})`,
+              ).toBe(false);
+              expect(
+                Math.abs(yA - yB),
+                `${bp.id}: 3D roof collision between ${a.id} and ${b.id} at (${x.toFixed(2)}, ${z.toFixed(2)})`,
+              ).toBeGreaterThan(0.25);
+            }
+          }
+        }
+      }
+    }
+  });
+
   it('catches invalid wall/opening/polygon blueprints in validateBlueprint', () => {
     const broken: HouseBlueprint = {
       ...BEGONIA_BLUEPRINT,

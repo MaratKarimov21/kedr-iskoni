@@ -229,7 +229,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           end: [1.85, -2.87],
           role: 'exterior',
           pererubStart: true,
-          pererubEnd: true,
           openings: [
             {
               id: 'junko-f1-win-living-rear',
@@ -251,7 +250,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           start: [1.85, -2.87],
           end: [1.85, -5.59],
           role: 'exterior',
-          pererubStart: true,
           pererubEnd: true,
           openings: [
             {
@@ -297,7 +295,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           end: [-4.735, -2.87],
           role: 'exterior',
           pererubStart: true,
-          pererubEnd: true,
           openings: [],
         },
         // Main core left exterior wall (Bedroom 1F + Bathroom 1F + Boiler)
@@ -306,7 +303,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           start: [-4.735, -2.87],
           end: [-4.735, 5.59],
           role: 'exterior',
-          pererubStart: true,
           pererubEnd: true,
           openings: [
             {
@@ -342,7 +338,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           end: [1.85, -2.87],
           role: 'load_bearing',
           pererubStart: true,
-          pererubEnd: true,
           openings: [
             {
               id: 'junko-f1-door-washroom',
@@ -361,7 +356,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           start: [-1.5, -5.59],
           end: [-1.5, -2.87],
           role: 'load_bearing',
-          pererubStart: true,
           openings: [
             {
               id: 'junko-f1-door-steam-room',
@@ -454,7 +448,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           start: [0.55, 1.65],
           end: [0.55, 5.59],
           role: 'load_bearing',
-          pererubEnd: true,
           openings: [],
         },
         {
@@ -1064,7 +1057,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           start: [0.55, -2.87],
           end: [0.55, 3.48],
           role: 'load_bearing',
-          pererubStart: true,
           extendsToRoof: true,
           openings: [
             {
@@ -1102,7 +1094,6 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
           start: [0.55, 1.4],
           end: [4.735, 1.4],
           role: 'load_bearing',
-          pererubEnd: true,
           extendsToRoof: true,
           openings: [],
         },
@@ -1364,11 +1355,20 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
       belongsToFloorLayer: 1,
       hasGutter: true,
     },
-    // Rear 1-story sauna wing roof (lean-to slope + rear sauna porch cross-gable, belongsToFloorLayer: 1)
+    // Rear 1-story sauna wing roof (lean-to slope notched for rear sauna porch cross-gable, belongsToFloorLayer: 1)
+    // Exact valley intersection: (-1.7069, -6.25) -> (0.25, -4.3987) -> (2.2069, -6.25)
     {
       id: 'junko-roof-sauna-wing',
       label: 'Кровля банного блока',
-      footprintPolygon: rectPolygon(-5.35, 2.45, -6.25, -2.97),
+      footprintPolygon: [
+        [-5.35, -2.97],
+        [2.45, -2.97],
+        [2.45, -6.25],
+        [2.2069, -6.25],
+        [0.25, -4.3987],
+        [-1.7069, -6.25],
+        [-5.35, -6.25],
+      ],
       ridgeOrAnchorPoint: [-1.45, 4.3, -2.97],
       slopeDirection: [0, -1],
       pitchDeg: 20,
@@ -1382,15 +1382,15 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
       id: 'junko-roof-porch-rear-left',
       label: 'Козырёк банного крыльца (левый)',
       footprintPolygon: [
-        [-1.75, -6.25],
-        [0.25, -4.4],
+        [-1.7069, -6.25],
+        [0.25, -4.3987],
         [0.25, -7.4],
-        [-1.75, -7.4],
+        [-1.7069, -7.4],
       ],
       ridgeOrAnchorPoint: [0.25, 3.78, -6.25],
       slopeDirection: [-1, 0],
       pitchDeg: 19,
-      thickness: 0.18,
+      thickness: 0.22,
       rafterSpacing: 0.6,
       overhangSoffit: true,
       belongsToFloorLayer: 1,
@@ -1400,15 +1400,15 @@ export const JUNKO_BLUEPRINT: HouseBlueprint = {
       id: 'junko-roof-porch-rear-right',
       label: 'Козырёк банного крыльца (правый)',
       footprintPolygon: [
-        [0.25, -4.4],
-        [2.25, -6.25],
-        [2.25, -7.4],
+        [0.25, -4.3987],
+        [2.2069, -6.25],
+        [2.2069, -7.4],
         [0.25, -7.4],
       ],
       ridgeOrAnchorPoint: [0.25, 3.78, -6.25],
       slopeDirection: [1, 0],
       pitchDeg: 19,
-      thickness: 0.18,
+      thickness: 0.22,
       rafterSpacing: 0.6,
       overhangSoffit: true,
       belongsToFloorLayer: 1,

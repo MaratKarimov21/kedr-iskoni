@@ -230,10 +230,13 @@ function buildRoofPlanes(
   const rW = roundM(halfW + gableOverhang);
   const rD = roundM(halfD + eaveOverhang);
   const planes: RoofPlaneSpec[] = [];
+  let mainFrontEaveY: number | null = null;
 
   if (params.roofStyle === 'gable') {
     const pitchDeg = 28;
-    const ridgeY = roundM(topPlateY + halfD * Math.tan((pitchDeg * Math.PI) / 180));
+    const tanP = Math.tan((pitchDeg * Math.PI) / 180);
+    const ridgeY = roundM(topPlateY + halfD * tanP);
+    mainFrontEaveY = roundM(ridgeY - rD * tanP);
     planes.push(
       {
         id: 'custom-roof-gable-front',
@@ -269,10 +272,11 @@ function buildRoofPlanes(
     const hipW = roundM(halfW + eaveOverhang);
     const hipD = roundM(halfD + eaveOverhang);
     const tanP = Math.tan((pitchDeg * Math.PI) / 180);
+    const ridgeY = roundM(topPlateY + halfD * tanP);
+    mainFrontEaveY = roundM(ridgeY - hipD * tanP);
 
-    if (hipW >= hipD + 0.3) {
+    if (hipW > hipD + 0.05) {
       const ridgeHalf = roundM(hipW - hipD);
-      const ridgeY = roundM(topPlateY + halfD * tanP);
       planes.push(
         {
           id: 'custom-roof-hip-front',
@@ -346,8 +350,8 @@ function buildRoofPlanes(
         },
       );
     } else {
-      // Pyramid hip fallback if nearly square
-      const ridgeY = roundM(topPlateY + halfD * tanP);
+      // Exact watertight pyramid hip where side pitch matches corner eave elevation precisely
+      const sidePitchDeg = roundM((Math.atan((hipD / Math.max(0.5, hipW)) * tanP) * 180) / Math.PI);
       planes.push(
         {
           id: 'custom-roof-hip-front',
@@ -388,7 +392,7 @@ function buildRoofPlanes(
           ],
           ridgeOrAnchorPoint: [0, ridgeY, 0],
           slopeDirection: [1, 0],
-          pitchDeg,
+          pitchDeg: sidePitchDeg,
           thickness: 0.24,
           overhangSoffit: true,
           belongsToFloorLayer: 2,
@@ -403,7 +407,7 @@ function buildRoofPlanes(
           ],
           ridgeOrAnchorPoint: [0, ridgeY, 0],
           slopeDirection: [-1, 0],
-          pitchDeg,
+          pitchDeg: sidePitchDeg,
           thickness: 0.24,
           overhangSoffit: true,
           belongsToFloorLayer: 2,
@@ -430,21 +434,35 @@ function buildRoofPlanes(
     });
   }
 
-  // Front entrance porch canopy
-  const porchCanopyAnchorY = roundM(plinthH + 2.75 + 0.15);
+  // Front entrance porch canopy:
+  // On 1-story gable/hip houses, seamlessly continue outward from the main front eave line (`z = rD`)
+  // as a clean bell-cast awning so it NEVER intersects or overlaps the main roof overhang!
+  const attachToMainEave =
+    params.floors === 1 &&
+    (params.roofStyle === 'gable' || params.roofStyle === 'hip') &&
+    mainFrontEaveY !== null;
+  const porchStartZ = attachToMainEave ? rD : roundM(halfD - 0.05);
+  const porchCanopyAnchorY =
+    attachToMainEave && mainFrontEaveY !== null
+      ? mainFrontEaveY
+      : roundM(plinthH + 2.75 + 0.15);
   planes.push({
     id: 'custom-roof-porch-canopy',
     label: 'Навес над входным крыльцом',
     footprintPolygon: rectPolygon(
       porchMinX - 0.35,
       porchMaxX + 0.35,
-      halfD - 0.05,
+      porchStartZ,
       halfD + porchDepth + 0.35,
     ),
-    ridgeOrAnchorPoint: [roundM((porchMinX + porchMaxX) * 0.5), porchCanopyAnchorY, halfD],
+    ridgeOrAnchorPoint: [
+      roundM((porchMinX + porchMaxX) * 0.5),
+      porchCanopyAnchorY,
+      attachToMainEave ? rD : halfD,
+    ],
     slopeDirection: [0, 1],
-    pitchDeg: 18,
-    thickness: 0.16,
+    pitchDeg: attachToMainEave ? 8 : 18,
+    thickness: attachToMainEave ? 0.24 : 0.16,
     rafterSpacing: 0.6,
     overhangSoffit: true,
     belongsToFloorLayer: 1,
@@ -1221,18 +1239,19 @@ function buildOneStoryBlueprint(params: CustomBuilderParams): HouseBlueprint {
       stepsCount: params.foundationType === 'monolith_slab' ? 2 : 3,
     },
   ];
+  const porchColHeight = params.roofStyle === 'shed' ? 2.38 : 2.24;
   const columns: ColumnSpec[] = [
     {
       id: 'custom-col-porch-left',
       position: [roundM(porchMinX + 0.12), roundM(halfD + porchDepth - 0.12)],
-      height: 2.38,
+      height: porchColHeight,
       sectionSize: 0.16,
       colorRole: trimRole,
     },
     {
       id: 'custom-col-porch-right',
       position: [roundM(porchMaxX - 0.12), roundM(halfD + porchDepth - 0.12)],
-      height: 2.38,
+      height: porchColHeight,
       sectionSize: 0.16,
       colorRole: trimRole,
     },

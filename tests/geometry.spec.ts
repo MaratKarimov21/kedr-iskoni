@@ -11,6 +11,13 @@ import {
   type HouseVisualConfig,
 } from '@/contracts';
 import {
+  ACACIA_BLUEPRINT,
+  BEGONIA_BLUEPRINT,
+  CATALOG_BLUEPRINT_LIST,
+  JUNKO_BLUEPRINT,
+} from '@/domain/blueprints';
+import { generateCustomBlueprint } from '@/domain/custom-generator';
+import {
   ASSEMBLY_STAGES,
   compileHouseGeometry,
   createDefaultHouseMaterialProvider,
@@ -768,16 +775,17 @@ describe('compileHouseGeometry core parametric compiler', () => {
     expect(floor1Roofs.length).toBe(1);
     expect(floor2Roofs.length).toBe(3); // 2 main slopes + chimney
 
-    // Warm 2700K non-shadow PointLights inside interiorLights
+    // Exactly 1 central warm 2700K non-shadow PointLight inside interiorLights (60 FPS PBR budget)
     const pointLights = assembly.interiorLights.children.filter(
       (c): c is THREE.PointLight => c instanceof THREE.PointLight,
     );
-    expect(pointLights.length).toBeGreaterThanOrEqual(2);
-    expect(pointLights.length).toBeLessThanOrEqual(5);
-    for (const pl of pointLights) {
-      expect(pl.castShadow).toBe(false);
-      expect(pl.color.getHex()).toBe(0xffb469);
-    }
+    expect(pointLights.length).toBe(1);
+    const pl = pointLights[0]!;
+    expect(pl.castShadow).toBe(false);
+    expect(pl.color.getHex()).toBe(0xffb469);
+    expect(pl.distance).toBe(9.5);
+    expect(pl.decay).toBe(1.8);
+    expect(assembly.interiorLights.getObjectByName('exterior_entry_sconces')).toBeDefined();
 
     // Bounding box sanity check
     expect(assembly.bounds.isEmpty()).toBe(false);
@@ -1027,5 +1035,247 @@ describe('compileHouseGeometry core parametric compiler', () => {
     for (const mat of sharedExternalMaterials.values()) {
       mat.dispose();
     }
+  });
+
+  it('compiles all 3 catalog houses cleanly with notched roof valleys, closed porch tympanums, stone plinths, slatted decks, anchored downspouts, and 1 PointLight per house', () => {
+    const custom1F = generateCustomBlueprint({
+      foundationType: 'pile_grillage',
+      floors: 1,
+      targetAreaM2: 110,
+      roomsCount: 3,
+      includeSauna: false,
+      includeSecondLight: false,
+      includeTerrace: true,
+      wallSystem: 'insulated_gutex_200',
+      roofStyle: 'gable',
+      roofMaterial: 'metal_tile',
+      facadeColor: 'golden_honey',
+      roofColor: 'ral_7024_graphite',
+      trimColor: 'white_ral9003',
+      plotSotkas: 10,
+      snappedCatalogId: null,
+    });
+
+    for (const bp of [...CATALOG_BLUEPRINT_LIST, custom1F]) {
+      const assembly = compileHouseGeometry(bp, bp.defaultConfig);
+      const allMeshes = collectMeshes(assembly.root);
+      expect(allMeshes.length).toBeGreaterThan(10);
+      for (const m of allMeshes) {
+        assertValidBufferGeometry(m.geometry, `${bp.id}:${m.name}`);
+      }
+
+      // 1. Strict 1 PointLight per house for 60 FPS WebGL performance + warm porch-entry sconces
+      const pointLights = assembly.interiorLights.children.filter(
+        (c): c is THREE.PointLight => c instanceof THREE.PointLight,
+      );
+      expect(pointLights.length, `${bp.id} PointLight budget`).toBe(1);
+      expect(pointLights[0]!.castShadow).toBe(false);
+      expect(pointLights[0]!.color.getHex()).toBe(0xffb469);
+      expect(pointLights[0]!.distance).toBe(9.5);
+      expect(pointLights[0]!.decay).toBe(1.8);
+      expect(assembly.interiorLights.getObjectByName('exterior_entry_sconces')).toBeDefined();
+
+      // 2. Foundation plinth stone embeds cleanly down to -0.12m & slatted larch deck renders in foundation (NOT duplicated as interior room floor!)
+      const foundMeshes = collectMeshes(assembly.foundation);
+      const plinthMesh = foundMeshes.find((m) => m.userData.materialRole === 'plinth_stone')!;
+      const deckMesh = foundMeshes.find((m) => m.userData.materialRole === 'floor_deck')!;
+      expect(plinthMesh).toBeDefined();
+      expect(deckMesh).toBeDefined();
+      plinthMesh.geometry.computeBoundingBox();
+      expect(plinthMesh.geometry.boundingBox!.min.y).toBeLessThanOrEqual(-0.11);
+
+      // Exterior rooms must NOT emit floor_deck quads inside floor1!
+      const f1FloorDeck = collectMeshes(assembly.floor1).find(
+        (m) => m.userData.materialRole === 'floor_deck',
+      );
+      expect(f1FloorDeck, `${bp.id} exterior rooms must not duplicate floor_deck in floor1`).toBeUndefined();
+
+      // 3. Section caps sit >= +0.004m above cut wall top Y (zero Z-fighting!)
+      const f1CapMeshes = collectMeshes(assembly.floor1SectionCaps);
+      expect(f1CapMeshes.length).toBeGreaterThan(0);
+      const f1PlateY = bp.floors[0]!.elevationY + bp.floors[0]!.wallHeight;
+      for (const capMesh of f1CapMeshes) {
+        capMesh.geometry.computeBoundingBox();
+        expect(capMesh.geometry.boundingBox!.min.y).toBeGreaterThanOrEqual(f1PlateY + 0.0039);
+      }
+
+      // 4. Every vertical downspout pipe must anchor cleanly onto a real exterior wall corner or ColumnSpec post (ZERO floating pipes!)
+      const f1 = bp.floors[0]!;
+      const f1ExtCorners: [number, number][] = [];
+      for (const w of f1.walls) {
+        if (w.role === 'exterior') {
+          f1ExtCorners.push([w.start[0], w.start[1]], [w.end[0], w.end[1]]);
+        }
+      }
+      const f1Cols = f1.columns;
+      for (const roofMesh of collectMeshes(assembly.roof)) {
+        if (roofMesh.userData.materialRole !== 'gutter_metal') continue;
+        const pos = roofMesh.geometry.getAttribute('position');
+        const norm = roofMesh.geometry.getAttribute('normal');
+        const idx = roofMesh.geometry.getIndex();
+        if (!idx) continue;
+        for (let t = 0; t < idx.count; t += 3) {
+          const ia = idx.getX(t);
+          const ib = idx.getX(t + 1);
+          const ic = idx.getX(t + 2);
+          const ny = Math.abs((norm.getY(ia) + norm.getY(ib) + norm.getY(ic)) / 3);
+          const cy = (pos.getY(ia) + pos.getY(ib) + pos.getY(ic)) / 3;
+          // Inspect vertical downspout shaft triangles in lower 1.8m (above ground kickout, below eave elbow)
+          if (ny < 0.15 && cy > 0.35 && cy < 1.85) {
+            const cx = (pos.getX(ia) + pos.getX(ib) + pos.getX(ic)) / 3;
+            const cz = (pos.getZ(ia) + pos.getZ(ib) + pos.getZ(ic)) / 3;
+            const nearCol = f1Cols.some((c) => Math.hypot(c.position[0] - cx, c.position[1] - cz) <= 0.35);
+            const nearCorner = f1ExtCorners.some(([wx, wz]) => Math.hypot(wx - cx, wz - cz) <= 0.42);
+            expect(
+              nearCol || nearCorner,
+              `${bp.id}: floating downspout detected at (${cx.toFixed(2)}, ${cy.toFixed(2)}, ${cz.toFixed(2)}) in ${roofMesh.name}`,
+            ).toBe(true);
+          }
+        }
+      }
+
+      assembly.dispose();
+    }
+
+    // 5. Acacia-specific forensic checks: zero main-roof slab inside 2F atrium & zero gutter spearing across glazed bay
+    const acacia = compileHouseGeometry(ACACIA_BLUEPRINT, ACACIA_BLUEPRINT.defaultConfig);
+    const acaciaMainFrontGroup = acacia.roof.getObjectByName('roof_plane_acacia-roof-main-front')!;
+    expect(acaciaMainFrontGroup).toBeDefined();
+    for (const m of collectMeshes(acaciaMainFrontGroup)) {
+      const pos = m.geometry.getAttribute('position');
+      const idx = m.geometry.getIndex();
+      if (!idx) continue;
+      for (let t = 0; t < idx.count; t += 3) {
+        const ia = idx.getX(t);
+        const ib = idx.getX(t + 1);
+        const ic = idx.getX(t + 2);
+        const cx = (pos.getX(ia) + pos.getX(ib) + pos.getX(ic)) / 3;
+        const cz = (pos.getZ(ia) + pos.getZ(ib) + pos.getZ(ic)) / 3;
+        if (m.userData.materialRole === 'gutter_metal') {
+          expect(
+            Math.abs(cx) < 2.5 && cz > 2.4,
+            `Acacia main-front gutter spears glazed bay at (${cx.toFixed(2)}, ${cz.toFixed(2)})`,
+          ).toBe(false);
+        }
+        if (m.userData.materialRole === 'roof_cladding' || m.userData.materialRole === 'soffit_wood') {
+          const valleyZ = -0.288 + (Math.abs(cx) / 2.6321) * (2.55 - -0.288);
+          expect(
+            Math.abs(cx) < 2.45 && cz > valleyZ + 0.08,
+            `Acacia main-front roof intrudes into 2F cathedral atrium at (${cx.toFixed(2)}, ${cz.toFixed(2)})`,
+          ).toBe(false);
+        }
+      }
+    }
+    acacia.dispose();
+
+    // 6. Begonia-specific forensic checks: zero main-roof gutter spearing porches + closed porch gable tympanums
+    const begonia = compileHouseGeometry(BEGONIA_BLUEPRINT, BEGONIA_BLUEPRINT.defaultConfig);
+    for (const mainName of ['roof_plane_begonia-roof-main-front', 'roof_plane_begonia-roof-main-rear']) {
+      const grp = begonia.roof.getObjectByName(mainName)!;
+      for (const m of collectMeshes(grp)) {
+        if (m.userData.materialRole !== 'gutter_metal') continue;
+        const pos = m.geometry.getAttribute('position');
+        const idx = m.geometry.getIndex();
+        if (!idx) continue;
+        for (let t = 0; t < idx.count; t += 3) {
+          const ia = idx.getX(t);
+          const ib = idx.getX(t + 1);
+          const ic = idx.getX(t + 2);
+          const cx = (pos.getX(ia) + pos.getX(ib) + pos.getX(ic)) / 3;
+          expect(Math.abs(cx) < 2.15, `${mainName} gutter spears porch gable at x=${cx.toFixed(2)}`).toBe(false);
+        }
+      }
+    }
+    // Verify Begonia front porch gable tympanum & honey timber header beam are emitted
+    const begFrontPorch = begonia.roof.getObjectByName('roof_plane_begonia-roof-porch-front-left')!;
+    expect(
+      collectMeshes(begFrontPorch).some((m) => m.userData.materialRole === 'facade_timber'),
+      'Begonia front porch missing timber header beam',
+    ).toBe(true);
+    let begTympanumVerts = 0;
+    for (const m of collectMeshes(begFrontPorch)) {
+      if (m.userData.materialRole !== 'white_accent') continue;
+      const pos = m.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        if (Math.abs(x) < 1.5 && y > 3.25 && y < 4.02 && Math.abs(z - 5.53) < 0.12) {
+          begTympanumVerts++;
+        }
+      }
+    }
+    expect(begTympanumVerts).toBeGreaterThan(20);
+    begonia.dispose();
+
+    // 7. Junko-specific forensic checks: zero sauna gutter spearing rear porch, closed front/rear porch tympanums,
+    //    zero interior_wall poking outside exterior facade, zero mid-wall white_plank strip at (-4.735, -2.87)
+    const junko = compileHouseGeometry(JUNKO_BLUEPRINT, JUNKO_BLUEPRINT.defaultConfig);
+    const junkoSaunaGrp = junko.roof.getObjectByName('roof_plane_junko-roof-sauna-wing')!;
+    for (const m of collectMeshes(junkoSaunaGrp)) {
+      if (m.userData.materialRole !== 'gutter_metal') continue;
+      const pos = m.geometry.getAttribute('position');
+      const idx = m.geometry.getIndex();
+      if (!idx) continue;
+      for (let t = 0; t < idx.count; t += 3) {
+        const ia = idx.getX(t);
+        const ib = idx.getX(t + 1);
+        const ic = idx.getX(t + 2);
+        const cx = (pos.getX(ia) + pos.getX(ib) + pos.getX(ic)) / 3;
+        const cz = (pos.getZ(ia) + pos.getZ(ib) + pos.getZ(ic)) / 3;
+        expect(
+          cx > -1.6 && cx < 2.1 && cz < -6.2,
+          `Junko sauna gutter spears rear porch gable at (${cx.toFixed(2)}, ${cz.toFixed(2)})`,
+        ).toBe(false);
+      }
+    }
+    for (const floorGroup of [junko.floor1, junko.floor2]) {
+      const intWallMesh = collectMeshes(floorGroup).find(
+        (m) => m.userData.materialRole === 'interior_wall',
+      );
+      if (intWallMesh) {
+        intWallMesh.geometry.computeBoundingBox();
+        const bb = intWallMesh.geometry.boundingBox!;
+        expect(bb.min.x).toBeGreaterThan(-4.88);
+        expect(bb.max.x).toBeLessThan(4.88);
+        expect(bb.max.z).toBeLessThan(5.73);
+        expect(bb.min.z).toBeGreaterThan(-5.73);
+      }
+    }
+    const junkoF1White = collectMeshes(junko.floor1).find(
+      (m) => m.userData.materialRole === 'white_accent',
+    )!;
+    const wPos = junkoF1White.geometry.getAttribute('position');
+    let strayMidLeftVerts = 0;
+    for (let i = 0; i < wPos.count; i++) {
+      const x = wPos.getX(i);
+      const z = wPos.getZ(i);
+      if (Math.abs(x - -4.735) < 0.16 && Math.abs(z - -2.87) < 0.35) {
+        strayMidLeftVerts++;
+      }
+    }
+    expect(strayMidLeftVerts).toBe(0);
+
+    // Verify Junko front & rear porch gable tympanums are closed with horizontal boarding
+    for (const [grpName, targetZ, minY, maxY] of [
+      ['roof_plane_junko-roof-porch-front-left', 7.08, 3.38, 3.84],
+      ['roof_plane_junko-roof-porch-rear-left', -6.82, 3.2, 3.7],
+    ] as const) {
+      const porchGrp = junko.roof.getObjectByName(grpName)!;
+      let tympVerts = 0;
+      for (const m of collectMeshes(porchGrp)) {
+        if (m.userData.materialRole !== 'white_accent') continue;
+        const pos = m.geometry.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) {
+          const y = pos.getY(i);
+          const z = pos.getZ(i);
+          if (y > minY && y < maxY && Math.abs(z - targetZ) < 0.12) {
+            tympVerts++;
+          }
+        }
+      }
+      expect(tympVerts, `${grpName} missing closed gable tympanum`).toBeGreaterThan(12);
+    }
+    junko.dispose();
   });
 });
