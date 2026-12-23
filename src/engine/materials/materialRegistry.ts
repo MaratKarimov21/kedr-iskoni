@@ -206,7 +206,7 @@ function patchInteriorWarmBounce<T extends THREE.MeshStandardMaterial>(
 
 /**
  * Factory creating a `HouseMaterialProvider` covering all 21 `HouseMaterialRole`s with
- * procedural 1024×1024 PBR timber textures, seasonal snow shaders, warm 2700K glass,
+ * procedural 512×512 PBR timber textures, seasonal snow shaders, warm 2700K glass,
  * and Golden "Wave of Craftsmanship" wall transitions.
  *
  * Each call returns fresh `THREE.Material` instances backed by cached GPU `THREE.Texture`
@@ -349,11 +349,11 @@ export function createHouseMaterialProvider(): HouseMaterialProvider {
           color: new THREE.Color(ROOF_COLOR_HEX[config.roofColor]),
           map: roofTex.map,
           normalMap: roofTex.normalMap,
-          normalScale: new THREE.Vector2(isShingle ? 0.55 : 0.8, isShingle ? 0.55 : 0.8),
+          normalScale: new THREE.Vector2(isShingle ? 0.42 : 0.36, isShingle ? 0.42 : 0.36),
           roughnessMap: roofTex.roughnessMap,
-          roughness: isShingle ? 0.82 : isSeam ? 0.35 : 0.44,
-          metalness: isShingle ? 0.04 : isSeam ? 0.45 : 0.30,
-          envMapIntensity: isShingle ? 0.6 : 1.15,
+          roughness: isShingle ? 0.84 : isSeam ? 0.56 : 0.66,
+          metalness: isShingle ? 0.03 : isSeam ? 0.22 : 0.14,
+          envMapIntensity: isShingle ? 0.52 : 0.66,
         });
         return patchSeasonalMaterial(mat, {
           allowSnow: true,

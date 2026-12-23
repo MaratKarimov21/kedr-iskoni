@@ -1,14 +1,87 @@
 import { PerformanceMonitor } from '@react-three/drei';
 import type { PerformanceMonitorApi } from '@react-three/drei';
-import { Canvas, useThree } from '@react-three/fiber';
-import { Suspense, useCallback, useEffect, useMemo } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { QualityTier } from '../contracts';
+import { prewarmAllMaterialsAsync } from '../engine/materials';
 import { useSceneStore } from '../store';
 import { CustomPlotHouse } from './builder';
 import { CameraRig } from './camera';
 import { KedrQuarterEnvironment } from './environment';
 import { ShowcaseStreetHouses, SunInsolationCompass3D } from './houses';
+
+interface KedrLoadProgressDetail {
+  readonly pct: number;
+  readonly label: string;
+  readonly ready: boolean;
+}
+
+type KedrProgressWindow = Window & {
+  __kedrLoadProgress?: KedrLoadProgressDetail;
+  __kedrSceneReady?: boolean;
+};
+
+function publishLoadProgress(detail: KedrLoadProgressDetail): void {
+  if (typeof window === 'undefined') return;
+  const win = window as KedrProgressWindow;
+  win.__kedrLoadProgress = detail;
+  if (detail.ready) {
+    win.__kedrSceneReady = true;
+  }
+  window.dispatchEvent(new CustomEvent<KedrLoadProgressDetail>('kedr-load-progress', { detail }));
+}
+
+/**
+ * Runs non-blocking rAF-paced procedural PBR texture prewarming, notifies the UI preloader
+ * via `window.__kedrLoadProgress` + `'kedr-load-progress'` events, mounts the 3D village with
+ * 100% warm caches, and signals `ready: true` (`window.__kedrSceneReady = true`) strictly after
+ * 2 rendered WebGL frames so the preloader dissolves cleanly onto a fully painted village.
+ */
+function FirstFrameReadyBeacon({
+  materialsReady,
+  onMaterialsReady,
+}: {
+  readonly materialsReady: boolean;
+  readonly onMaterialsReady: () => void;
+}) {
+  const readyEmittedRef = useRef(false);
+  const postMountFramesRef = useRef(0);
+  const materialsReadyRef = useRef(materialsReady);
+  materialsReadyRef.current = materialsReady;
+
+  useEffect(() => {
+    let cancelled = false;
+    publishLoadProgress({ pct: 8, label: 'Инициализация 3D-сцены…', ready: false });
+
+    void prewarmAllMaterialsAsync((pct, label) => {
+      if (!cancelled) {
+        publishLoadProgress({ pct, label, ready: false });
+      }
+    }).then(() => {
+      if (cancelled) return;
+      publishLoadProgress({ pct: 95, label: 'Сборка кедрового квартала…', ready: false });
+      onMaterialsReady();
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [onMaterialsReady]);
+
+  useFrame(() => {
+    if (readyEmittedRef.current || !materialsReadyRef.current) {
+      return;
+    }
+    postMountFramesRef.current += 1;
+    if (postMountFramesRef.current >= 2) {
+      readyEmittedRef.current = true;
+      publishLoadProgress({ pct: 100, label: 'Кедровый квартал готов', ready: true });
+    }
+  });
+
+  return null;
+}
 
 function resolveDprRange(tier: QualityTier): [number, number] {
   switch (tier) {
@@ -80,6 +153,18 @@ export function SceneRoot() {
   const qualityTier = useSceneStore((s) => s.qualityTier);
   const setQualityTier = useSceneStore((s) => s.setQualityTier);
   const setFpsEstimate = useSceneStore((s) => s.setFpsEstimate);
+  const [materialsReady, setMaterialsReady] = useState(false);
+
+  // Auto-detect mobile viewports on mount for responsive 60 FPS shading & memory footprint
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setQualityTier('medium');
+    }
+  }, [setQualityTier]);
+
+  const handleMaterialsReady = useCallback(() => {
+    setMaterialsReady(true);
+  }, []);
 
   const dpr = useMemo(() => resolveDprRange(qualityTier), [qualityTier]);
 
@@ -125,7 +210,7 @@ export function SceneRoot() {
   return (
     <div
       id="kedr-webgl-canvas"
-      className="fixed inset-0 h-screen w-screen overflow-hidden bg-[#0B1014]"
+      className="fixed inset-0 h-screen w-screen touch-none overflow-hidden bg-[#0B1014]"
     >
       <Canvas
         shadows
@@ -140,13 +225,17 @@ export function SceneRoot() {
         }}
         camera={{
           fov: 40,
-          near: 0.3,
-          far: 620,
+          near: 0.45,
+          far: 550,
           position: [-12, 11.5, 22],
         }}
         onPointerMissed={handlePointerMissed}
       >
         <CanvasSnapshotBridge />
+        <FirstFrameReadyBeacon
+          materialsReady={materialsReady}
+          onMaterialsReady={handleMaterialsReady}
+        />
 
         <PerformanceMonitor
           onIncline={handlePerfIncline}
@@ -154,12 +243,14 @@ export function SceneRoot() {
           onFallback={handlePerfFallback}
         />
 
-        <Suspense fallback={null}>
-          <KedrQuarterEnvironment />
-          <ShowcaseStreetHouses />
-          <CustomPlotHouse />
-          <SunInsolationCompass3D />
-        </Suspense>
+        {materialsReady && (
+          <Suspense fallback={null}>
+            <KedrQuarterEnvironment />
+            <ShowcaseStreetHouses />
+            <CustomPlotHouse />
+            <SunInsolationCompass3D />
+          </Suspense>
+        )}
 
         <CameraRig />
       </Canvas>

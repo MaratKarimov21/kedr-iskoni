@@ -165,7 +165,7 @@ function createTextureFromRgbaBuffer(
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
-  texture.anisotropy = 8;
+  texture.anisotropy = 16;
   texture.colorSpace = isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.needsUpdate = true;
   return texture;
@@ -258,9 +258,14 @@ function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
 }
 
-/** Resolves effective texture resolution: `1024` in browser WebGL, `64` in headless Vitest for `<2 ms` tests. */
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Resolves optimal procedural texture resolution: `512` in browser WebGL (4× faster startup), `64` in headless Vitest. */
 function resolveWoodResolution(): number {
-  return tryCreateCanvas2D(4, 4) ? 1024 : 64;
+  return tryCreateCanvas2D(4, 4) ? 512 : 64;
 }
 
 function resolveSecondaryResolution(): number {
@@ -268,7 +273,7 @@ function resolveSecondaryResolution(): number {
 }
 
 /**
- * Synthesizes a 1024×1024 seamless PBR timber grain & concentric end-grain texture bundle
+ * Synthesizes a 512×512 seamless PBR timber grain & 256×256 concentric end-grain texture bundle
  * for Pine (`pine`), Spruce (`spruce`), or Siberian Cedar (`cedar`).
  */
 export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
@@ -307,9 +312,10 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
     const localV = staveFloat - staveIdx;
 
     // Subtle stave-to-stave tone variation (authentic glued laminated timber from Kedr factory)
-    const staveTone = (periodicHash2D(staveIdx, 0, profile.staveCount, 4, seedBase + 97) - 0.5) * 0.09;
+    const staveTone = (periodicHash2D(staveIdx, 0, profile.staveCount, 4, seedBase + 97) - 0.5) * 0.08;
     const stavePhase = periodicHash2D(staveIdx, 1, profile.staveCount, 4, seedBase + 113) * twoPi;
-    const glueSeam = Math.min(localV, 1 - localV) < 0.009 ? 1 : 0;
+    const seamDist = Math.min(localV, 1 - localV);
+    const glueSeam = 1 - smoothstep(0.004, 0.022, seamDist);
 
     const rowOffset = y * size;
 
@@ -387,12 +393,12 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
     }
   }
 
-  const normalRgba = heightFieldToNormalRgba(heightField, size, 3.4);
+  const normalRgba = heightFieldToNormalRgba(heightField, size, 2.8);
 
   // ---------------------------------------------------------------------------
   // Concentric End-Grain Growth Rings (годовые кольца торцов бруса / перерубов)
   // ---------------------------------------------------------------------------
-  const endSize = Math.min(size, 512);
+  const endSize = Math.min(size, 256);
   const endNoise = buildPeriodicNoiseField(endSize, 12, 12, seedBase + 251);
   const endPixels = endSize * endSize;
   const endAlbedo = new Uint8ClampedArray(endPixels * 4);
@@ -419,9 +425,10 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
       const ringFract = ringVal - Math.floor(ringVal);
       const ringBand = Math.pow(Math.sin(ringFract * Math.PI), 2.8);
 
-      // Delicate radial medullary rays & vertical glued lamella joints
-      const ray = Math.pow(Math.abs(Math.sin(angle * 26 + endNoise[i] * 2.0)), 14) * 0.16;
-      const lamellaSeam = Math.abs(((u * 3) % 1) - 0.5) > 0.488 ? 1 : 0;
+      // Delicate radial medullary rays & anti-aliased vertical glued lamella joints
+      const ray = Math.pow(Math.abs(Math.sin(angle * 26 + endNoise[i] * 2.0)), 14) * 0.14;
+      const lamellaEdge = Math.abs(((u * 3) % 1) - 0.5);
+      const lamellaSeam = smoothstep(0.472, 0.495, lamellaEdge);
       const heartWarmth = Math.max(0, 1 - radius * 0.65) * 0.12;
 
       const blend = Math.min(1, Math.max(0, ringBand * 0.82 + heartWarmth));
@@ -448,7 +455,7 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
     }
   }
 
-  const endNormalRgba = heightFieldToNormalRgba(endHeight, endSize, 3.8);
+  const endNormalRgba = heightFieldToNormalRgba(endHeight, endSize, 3.0);
 
   const bundle: WoodPbrTextureSet = {
     species,
@@ -495,31 +502,36 @@ export function getRoofPbrTextures(roofMaterial: RoofMaterialId): SurfacePbrText
       let rVal = 0.45;
 
       if (roofMaterial === 'metal_tile') {
-        // Sinusoidal horizontal ribs + stamped transverse tile steps
-        const wave = Math.sin(u * twoPi * 10) * 0.5 + 0.5;
-        const stepFract = (v * 6) % 1;
-        const stepShadow = stepFract < 0.08 ? 0.84 : 1.0;
-        h = 0.25 + wave * 0.55 - (stepFract < 0.06 ? 0.18 : 0);
-        shade = (0.90 + wave * 0.14) * stepShadow;
-        rVal = 0.38 + (1 - wave) * 0.10;
+        // 1:1 meter-scale Monterrey matte architectural metal tile (5 ribs/m × 3 stamped courses/m; zero Nyquist moiré)
+        const wave = Math.sin(u * twoPi * 5) * 0.5 + 0.5;
+        const stepFract = (v * 3) % 1;
+        const stepDip =
+          smoothstep(0.0, 0.09, stepFract) * (1 - smoothstep(0.09, 0.25, stepFract));
+        const subtleGrain = (noise[i] - 0.5) * 0.035;
+        h = 0.42 + wave * 0.28 - stepDip * 0.11 + subtleGrain;
+        shade = 0.93 + wave * 0.055 - stepDip * 0.055 + subtleGrain * 0.45;
+        rVal = 0.60 + (1 - wave) * 0.06 + stepDip * 0.04;
       } else if (roofMaterial === 'standing_seam') {
-        // Clean flat architectural zinc-steel pans with crisp vertical standing locks
-        const pan = (u * 8) % 1;
-        const isRib = pan < 0.07 || pan > 0.96;
-        const microOilCanning = Math.sin(v * twoPi * 2) * 0.03;
-        h = isRib ? 0.92 : 0.38 + microOilCanning;
-        shade = isRib ? 1.08 : 0.96 + (noise[i] - 0.5) * 0.04;
-        rVal = 0.32 + (noise[i] - 0.5) * 0.06;
+        // 1:1 meter-scale Nordic standing-seam zinc-steel pans (50cm pan pitch = 2 seams/m)
+        const pan = (u * 2) % 1;
+        const distToSeam = Math.min(pan, 1 - pan);
+        const ribMask = 1 - smoothstep(0.018, 0.062, distToSeam);
+        const microOilCanning = Math.sin(v * twoPi) * 0.015;
+        h = 0.40 + ribMask * 0.44 + microOilCanning;
+        shade = 0.95 + ribMask * 0.065 + (noise[i] - 0.5) * 0.035;
+        rVal = 0.50 + (noise[i] - 0.5) * 0.05;
       } else {
-        // Staggered architectural bitumen shingles with mineral granule texture
-        const courseIdx = Math.floor(v * 10);
-        const courseV = (v * 10) % 1;
-        const tabU = ((u + (courseIdx % 2) * 0.5) * 5) % 1;
-        const gap = courseV < 0.07 || tabU < 0.035;
-        const granule = (noise[i] - 0.5) * 0.18;
-        h = gap ? 0.18 : 0.62 + granule + courseV * 0.12;
-        shade = (gap ? 0.72 : 0.96 + granule * 0.7) * (0.94 + (courseIdx % 3) * 0.03);
-        rVal = 0.80 + granule * 0.25;
+        // 1:1 meter-scale architectural bitumen shingles (6 courses/m × 3 staggered tabs/m)
+        const courseIdx = Math.floor(v * 6);
+        const courseV = (v * 6) % 1;
+        const tabU = ((u + (courseIdx % 2) * 0.5) * 3) % 1;
+        const courseGap = 1 - smoothstep(0.02, 0.11, Math.min(courseV, 1 - courseV));
+        const tabGap = 1 - smoothstep(0.015, 0.065, Math.min(tabU, 1 - tabU));
+        const gap = Math.max(courseGap, tabGap);
+        const granule = (noise[i] - 0.5) * 0.13;
+        h = 0.62 - gap * 0.30 + granule * 0.7 + courseV * 0.08;
+        shade = (0.96 - gap * 0.16 + granule * 0.50) * (0.95 + (courseIdx % 3) * 0.025);
+        rVal = 0.82 + granule * 0.16;
       }
 
       const p4 = i * 4;
@@ -538,8 +550,9 @@ export function getRoofPbrTextures(roofMaterial: RoofMaterialId): SurfacePbrText
     }
   }
 
-  const normalRgba = heightFieldToNormalRgba(height, size, 4.2);
-  const repeat = roofMaterial === 'soft_shingle' ? 4 : 3;
+  const normalRgba = heightFieldToNormalRgba(height, size, 2.2);
+  // Roof meshes carry world-meter UVs (1 UV unit = 1m), so repeat = 1 renders true-to-life tile pitch with zero aliasing
+  const repeat = 1;
 
   const set: SurfacePbrTextureSet = {
     map: createTextureFromRgbaBuffer(albedo, size, size, true, repeat, repeat),
@@ -578,22 +591,27 @@ export function getPlinthStoneTextures(): SurfacePbrTextureSet {
       const staggeredU = (u + (rowIdx % 2) * 0.5 + (noise[i] - 0.5) * 0.04) * 4;
       const colIdx = Math.floor(staggeredU);
       const cellU = ((staggeredU % 1) + 1) % 1;
-      const mortar = rowV < 0.09 || rowV > 0.94 || cellU < 0.05 || cellU > 0.96;
+      const edgeY = Math.min(rowV, 1 - rowV);
+      const edgeX = Math.min(cellU, 1 - cellU);
+      const stoneMask = smoothstep(0.04, 0.13, edgeY) * smoothstep(0.025, 0.09, edgeX);
 
-      const blockTint = 0.84 + periodicHash2D(colIdx, rowIdx, 8, 6, 701) * 0.28;
-      const chiseled = (noise[i] - 0.5) * 0.24 + (micro[i] - 0.5) * 0.14;
+      const blockTint = 0.86 + periodicHash2D(colIdx, rowIdx, 8, 6, 701) * 0.22;
+      const chiseled = (noise[i] - 0.5) * 0.20 + (micro[i] - 0.5) * 0.10;
 
-      const h = mortar ? 0.16 : Math.min(1, Math.max(0.25, 0.68 + chiseled));
+      const h = 0.22 + stoneMask * Math.min(0.78, Math.max(0.15, 0.44 + chiseled));
       height[i] = h;
 
-      const lum = mortar ? 96 : clampByte((148 + chiseled * 90) * blockTint);
+      const mortarLum = 104;
+      const stoneLum = (146 + chiseled * 72) * blockTint;
+      const lum = mortarLum + (stoneLum - mortarLum) * stoneMask;
       const p4 = i * 4;
       albedo[p4] = clampByte(lum * 0.96);
       albedo[p4 + 1] = clampByte(lum * 0.98);
       albedo[p4 + 2] = clampByte(lum * 1.03);
       albedo[p4 + 3] = 255;
 
-      const rb = clampByte((mortar ? 0.92 : 0.64 - chiseled * 0.2) * 255);
+      const rVal = 0.90 - stoneMask * (0.24 + chiseled * 0.14);
+      const rb = clampByte(Math.min(0.95, Math.max(0.45, rVal)) * 255);
       rough[p4] = rb;
       rough[p4 + 1] = rb;
       rough[p4 + 2] = rb;
@@ -601,7 +619,7 @@ export function getPlinthStoneTextures(): SurfacePbrTextureSet {
     }
   }
 
-  const normalRgba = heightFieldToNormalRgba(height, size, 5.0);
+  const normalRgba = heightFieldToNormalRgba(height, size, 3.0);
   plinthStoneCache = {
     map: createTextureFromRgbaBuffer(albedo, size, size, true, 2, 1),
     normalMap: createTextureFromRgbaBuffer(normalRgba, size, size, false, 2, 1),
@@ -643,29 +661,32 @@ export function getCobblestoneStreetTextures(): SurfacePbrTextureSet {
       const cIdx = Math.floor(cFloat);
       const cu = ((cFloat % 1) + 1) % 1;
 
-      // Pillow bevel profile of worn granite cobble
+      // Smooth anti-aliased pillow bevel of worn granite cobble (eliminates oblique lane shimmering)
       const edgeDistX = Math.min(cu, 1 - cu);
       const edgeDistY = Math.min(rv, 1 - rv);
       const minEdge = Math.min(edgeDistX, edgeDistY);
-      const joint = minEdge < 0.085;
+      const stoneMask = smoothstep(0.04, 0.17, minEdge);
 
-      const crown = Math.min(1, minEdge * 5.2);
+      const crown = smoothstep(0.08, 0.34, minEdge);
       const stoneSeed = periodicHash2D(cIdx, rIdx, cols, rows, 853);
-      const grain = (micro[i] - 0.5) * 0.14;
+      const grain = (micro[i] - 0.5) * 0.10;
 
-      const h = joint ? 0.12 : Math.min(1, 0.35 + crown * 0.48 + grain);
+      const h = Math.min(1, Math.max(0, 0.24 + stoneMask * (0.28 + crown * 0.28) + grain * 0.55));
       height[i] = h;
 
-      const baseTone = joint ? 44 : 74 + stoneSeed * 34 + grain * 36;
+      const jointTone = 58;
+      const stoneTone = 78 + stoneSeed * 22 + grain * 22;
+      const baseTone = jointTone + (stoneTone - jointTone) * stoneMask;
       const p4 = i * 4;
       albedo[p4] = clampByte(baseTone * 0.96);
       albedo[p4 + 1] = clampByte(baseTone * 0.99);
-      albedo[p4 + 2] = clampByte(baseTone * 1.06);
+      albedo[p4 + 2] = clampByte(baseTone * 1.05);
       albedo[p4 + 3] = 255;
 
-      // Polished wet-ready cobble tops have lower roughness so 2700K lanterns reflect crisply
-      const rVal = joint ? 0.92 : 0.42 + (1 - crown) * 0.22 + (0.5 - stoneSeed) * 0.08;
-      const rb = clampByte(rVal * 255);
+      // Smooth satin-granite roughness avoids specular pixel sparkle while retaining soft wet sheen
+      const stoneRough = 0.52 + (1 - crown) * 0.14 + (0.5 - stoneSeed) * 0.06;
+      const rVal = 0.84 + (stoneRough - 0.84) * stoneMask;
+      const rb = clampByte(Math.min(0.95, Math.max(0.42, rVal)) * 255);
       rough[p4] = rb;
       rough[p4 + 1] = rb;
       rough[p4 + 2] = rb;
@@ -673,11 +694,11 @@ export function getCobblestoneStreetTextures(): SurfacePbrTextureSet {
     }
   }
 
-  const normalRgba = heightFieldToNormalRgba(height, size, 5.4);
+  const normalRgba = heightFieldToNormalRgba(height, size, 2.5);
   cobblestoneCache = {
-    map: createTextureFromRgbaBuffer(albedo, size, size, true, 26, 4),
-    normalMap: createTextureFromRgbaBuffer(normalRgba, size, size, false, 26, 4),
-    roughnessMap: createTextureFromRgbaBuffer(rough, size, size, false, 26, 4),
+    map: createTextureFromRgbaBuffer(albedo, size, size, true, 22, 3.5),
+    normalMap: createTextureFromRgbaBuffer(normalRgba, size, size, false, 22, 3.5),
+    roughnessMap: createTextureFromRgbaBuffer(rough, size, size, false, 22, 3.5),
   };
   return cobblestoneCache;
 }
@@ -708,53 +729,58 @@ export function getFloorSurfaceTextures(kind: 'oak' | 'tile' | 'deck'): SurfaceP
       if (kind === 'tile') {
         const gu = (u * 4) % 1;
         const gv = (v * 4) % 1;
-        const grout = gu < 0.03 || gv < 0.03;
-        const subtle = (noise[i] - 0.5) * 16;
-        const c = grout ? 118 : 168 + subtle;
+        const minEdge = Math.min(Math.min(gu, 1 - gu), Math.min(gv, 1 - gv));
+        const tileMask = smoothstep(0.014, 0.05, minEdge);
+        const subtle = (noise[i] - 0.5) * 14;
+        const c = 126 + (168 + subtle - 126) * tileMask;
         albedo[p4] = clampByte(c);
         albedo[p4 + 1] = clampByte(c * 0.99);
         albedo[p4 + 2] = clampByte(c * 0.97);
         albedo[p4 + 3] = 255;
-        height[i] = grout ? 0.2 : 0.65 + (noise[i] - 0.5) * 0.05;
-        const rb = clampByte((grout ? 0.85 : 0.34) * 255);
+        height[i] = 0.28 + tileMask * (0.37 + (noise[i] - 0.5) * 0.05);
+        const rb = clampByte((0.82 - tileMask * 0.46) * 255);
         rough[p4] = rb;
         rough[p4 + 1] = rb;
         rough[p4 + 2] = rb;
         rough[p4 + 3] = 255;
       } else if (kind === 'deck') {
-        // Anti-slip ribbed larch terrace boards
+        // Anti-slip ribbed larch terrace boards with smooth anti-aliased gaps
         const boardIdx = Math.floor(v * 8);
         const bv = (v * 8) % 1;
-        const gap = bv < 0.06;
-        const rib = Math.sin(bv * Math.PI * 2 * 7) * 0.5 + 0.5;
-        const grain = (noise[i] - 0.5) * 26;
+        const boardMask = smoothstep(0.025, 0.095, Math.min(bv, 1 - bv));
+        const rib = Math.sin(bv * Math.PI * 2 * 5) * 0.5 + 0.5;
+        const grain = (noise[i] - 0.5) * 22;
         const tone = 1 + (periodicHash2D(0, boardIdx, 4, 8, 947) - 0.5) * 0.1;
-        const base = gap ? 54 : (192 + rib * 14 + grain) * tone;
+        const boardCol = (192 + rib * 10 + grain) * tone;
+        const base = 76 + (boardCol - 76) * boardMask;
         albedo[p4] = clampByte(base);
         albedo[p4 + 1] = clampByte(base * 0.78);
         albedo[p4 + 2] = clampByte(base * 0.56);
         albedo[p4 + 3] = 255;
-        height[i] = gap ? 0.08 : 0.48 + rib * 0.32;
-        const rb = clampByte((gap ? 0.95 : 0.56 - rib * 0.08) * 255);
+        height[i] = 0.18 + boardMask * (0.36 + rib * 0.24);
+        const rb = clampByte((0.90 - boardMask * (0.34 + rib * 0.06)) * 255);
         rough[p4] = rb;
         rough[p4 + 1] = rb;
         rough[p4 + 2] = rb;
         rough[p4 + 3] = 255;
       } else {
-        // Nordic brushed oak parquet planks
+        // Nordic brushed oak parquet planks with smooth anti-aliased seams
         const plankRow = Math.floor(v * 8);
         const pv = (v * 8) % 1;
         const pu = ((u + (plankRow % 2) * 0.5) * 2) % 1;
-        const seam = pv < 0.025 || pu < 0.012;
+        const plankMask =
+          smoothstep(0.012, 0.045, Math.min(pv, 1 - pv)) *
+          smoothstep(0.006, 0.024, Math.min(pu, 1 - pu));
         const pSeed = periodicHash2D(Math.floor(u * 2), plankRow, 4, 8, 967);
-        const grain = (noise[i] - 0.5) * 28;
-        const base = seam ? 120 : (208 + grain) * (0.94 + pSeed * 0.12);
+        const grain = (noise[i] - 0.5) * 24;
+        const woodBase = (208 + grain) * (0.94 + pSeed * 0.12);
+        const base = 132 + (woodBase - 132) * plankMask;
         albedo[p4] = clampByte(base);
         albedo[p4 + 1] = clampByte(base * 0.84);
         albedo[p4 + 2] = clampByte(base * 0.65);
         albedo[p4 + 3] = 255;
-        height[i] = seam ? 0.22 : 0.6 + (noise[i] - 0.5) * 0.14;
-        const rb = clampByte((seam ? 0.82 : 0.44 + (noise[i] - 0.5) * 0.1) * 255);
+        height[i] = 0.28 + plankMask * (0.34 + (noise[i] - 0.5) * 0.12);
+        const rb = clampByte((0.78 - plankMask * (0.34 - (noise[i] - 0.5) * 0.08)) * 255);
         rough[p4] = rb;
         rough[p4 + 1] = rb;
         rough[p4 + 2] = rb;
@@ -763,7 +789,7 @@ export function getFloorSurfaceTextures(kind: 'oak' | 'tile' | 'deck'): SurfaceP
     }
   }
 
-  const normalRgba = heightFieldToNormalRgba(height, size, 3.6);
+  const normalRgba = heightFieldToNormalRgba(height, size, 2.6);
   const set: SurfacePbrTextureSet = {
     map: createTextureFromRgbaBuffer(albedo, size, size, true, 2, 2),
     normalMap: createTextureFromRgbaBuffer(normalRgba, size, size, false, 2, 2),
@@ -863,11 +889,92 @@ export function getTerrainGroundTextures(): SurfacePbrTextureSet {
     }
   }
 
-  const normalRgba = heightFieldToNormalRgba(height, size, 3.6);
+  const normalRgba = heightFieldToNormalRgba(height, size, 2.8);
   terrainGroundCache = {
     map: createTextureFromRgbaBuffer(albedo, size, size, true, 28, 28),
     normalMap: createTextureFromRgbaBuffer(normalRgba, size, size, false, 28, 28),
     roughnessMap: createTextureFromRgbaBuffer(rough, size, size, false, 28, 28),
   };
   return terrainGroundCache;
+}
+
+function yieldAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
+/**
+ * Asynchronously synthesizes and caches all procedural PBR texture bundles across
+ * `requestAnimationFrame` yields (`wood pine` -> `wood cedar` -> `wood spruce` ->
+ * `roofs` -> `stone & road` -> `terrain & floors`) so the opening preloader bar
+ * animates smoothly at 60 FPS with zero main-thread stalls.
+ */
+export async function prewarmAllMaterialsAsync(
+  onProgress?: (pct: number, stageLabelRu: string) => void,
+): Promise<void> {
+  const stages: ReadonlyArray<{
+    readonly pct: number;
+    readonly label: string;
+    readonly run: () => void;
+  }> = [
+    {
+      pct: 16,
+      label: 'Фактура сосны и клееного бруса…',
+      run: () => {
+        getWoodPbrTextures('pine');
+      },
+    },
+    {
+      pct: 32,
+      label: 'Фактура сибирского кедра…',
+      run: () => {
+        getWoodPbrTextures('cedar');
+      },
+    },
+    {
+      pct: 48,
+      label: 'Панели CLT-TERMO и ели…',
+      run: () => {
+        getWoodPbrTextures('spruce');
+      },
+    },
+    {
+      pct: 64,
+      label: 'Кровельные покрытия…',
+      run: () => {
+        getRoofPbrTextures('metal_tile');
+        getRoofPbrTextures('standing_seam');
+        getRoofPbrTextures('soft_shingle');
+      },
+    },
+    {
+      pct: 78,
+      label: 'Камень цоколя и брусчатка…',
+      run: () => {
+        getPlinthStoneTextures();
+        getCobblestoneStreetTextures();
+      },
+    },
+    {
+      pct: 90,
+      label: 'Ландшафт и интерьерные полы…',
+      run: () => {
+        getTerrainGroundTextures();
+        getFloorSurfaceTextures('oak');
+        getFloorSurfaceTextures('tile');
+        getFloorSurfaceTextures('deck');
+      },
+    },
+  ];
+
+  for (const stage of stages) {
+    onProgress?.(stage.pct, stage.label);
+    await yieldAnimationFrame();
+    stage.run();
+  }
 }

@@ -10,7 +10,8 @@ export {
   buildCameraTransitionKey,
   computeDollyZoomDistance,
   findPlotForHouse,
+  isPortraitMobileViewport,
   resolveCameraPreset,
   transformHouseLocalToWorld,
 } from './cameraPresets';
-export type { CameraPresetInput, CameraPresetSpec } from './cameraPresets';
+export type { CameraPresetInput, CameraPresetSpec, CameraViewportSize } from './cameraPresets';

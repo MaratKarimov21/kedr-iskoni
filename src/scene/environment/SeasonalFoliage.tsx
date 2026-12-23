@@ -210,8 +210,11 @@ function createSiberianCedarBoughGeometry(): THREE.BufferGeometry {
     { y: 5.06, reach: 1.82, arms: 5, padWidth: 0.74, padHeight: 0.41, droop: 0.30, addSubTufts: false },
     { y: 5.96, reach: 1.54, arms: 5, padWidth: 0.66, padHeight: 0.38, droop: 0.24, addSubTufts: false },
     { y: 6.82, reach: 1.24, arms: 4, padWidth: 0.58, padHeight: 0.35, droop: 0.18, addSubTufts: false },
-    { y: 7.62, reach: 0.94, arms: 4, padWidth: 0.50, padHeight: 0.32, droop: 0.13, addSubTufts: false },
-    { y: 8.38, reach: 0.64, arms: 4, padWidth: 0.42, padHeight: 0.29, droop: 0.08, addSubTufts: false },
+    { y: 7.62, reach: 0.98, arms: 4, padWidth: 0.52, padHeight: 0.33, droop: 0.12, addSubTufts: false },
+    { y: 8.38, reach: 0.78, arms: 5, padWidth: 0.45, padHeight: 0.31, droop: 0.08, addSubTufts: false },
+    // Upper bridging whorls overlapping smoothly into the continuous tapered leader spire
+    { y: 8.85, reach: 0.58, arms: 4, padWidth: 0.37, padHeight: 0.28, droop: 0.05, addSubTufts: false },
+    { y: 9.30, reach: 0.40, arms: 4, padWidth: 0.28, padHeight: 0.24, droop: 0.03, addSubTufts: false },
   ];
 
   const sculptTuftPad = (
@@ -250,11 +253,12 @@ function createSiberianCedarBoughGeometry(): THREE.BufferGeometry {
   whorls.forEach((w, whorlIdx) => {
     const baseAz = whorlIdx * GOLDEN_ANGLE_RAD;
 
-    // Smooth shaded inner-core evergreen hub around trunk
-    const core = new THREE.SphereGeometry(w.reach * 0.44, 7, 4);
-    core.scale(1.0, 0.56, 1.0);
+    // Smooth shaded inner-core evergreen hub around trunk (taller in upper whorls so zero sky gaps appear)
+    const coreRadius = Math.max(w.reach * 0.46, 0.24);
+    const core = new THREE.SphereGeometry(coreRadius, 7, 4);
+    core.scale(1.0, w.y >= 7.5 ? 0.92 : 0.64, 1.0);
     core.rotateY(baseAz);
-    core.translate((rand() - 0.5) * 0.12, w.y + 0.10, (rand() - 0.5) * 0.12);
+    core.translate((rand() - 0.5) * 0.08, w.y + 0.10, (rand() - 0.5) * 0.08);
     core.computeVertexNormals();
     parts.push(core);
 
@@ -298,19 +302,47 @@ function createSiberianCedarBoughGeometry(): THREE.BufferGeometry {
     }
   });
 
-  // Windswept organic spire leader crown (3 smooth tapered needle tufts at top)
-  const spireClusters: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [0.06, 8.95, -0.04, 0.52, 0.72],
-    [-0.08, 9.48, 0.06, 0.36, 0.62],
-    [0.03, 9.95, -0.02, 0.21, 0.50],
+  // Continuous connected tapered conical leader spire overlapping from y = 8.25m to y = 9.90m
+  // (completely engulfs trunk top & bridging whorls at 8.85 / 9.30 — smooth pyramid silhouette, zero gap!)
+  const spireBaseY = 8.25;
+  const spireTopY = 9.90;
+  const spireHeight = spireTopY - spireBaseY;
+  const leaderSpire = new THREE.CylinderGeometry(0.026, 0.54, spireHeight, 9, 6);
+  const spirePos = leaderSpire.attributes.position;
+  for (let i = 0; i < spirePos.count; i++) {
+    const px = spirePos.getX(i);
+    const py = spirePos.getY(i);
+    const pz = spirePos.getZ(i);
+    const hT = THREE.MathUtils.clamp((py + spireHeight * 0.5) / spireHeight, 0, 1);
+    const az = Math.atan2(pz, px);
+    // Natural conical cedar taper with subtle evergreen bough undulation (no bottle-neck bulge)
+    const organicWave =
+      1.0 +
+      (0.11 * Math.sin(az * 3.0 + hT * 4.2) + 0.06 * Math.sin(hT * Math.PI * 3.0)) *
+        (1.0 - hT * 0.72);
+    spirePos.setXYZ(
+      i,
+      px * organicWave,
+      py + spireBaseY + spireHeight * 0.5,
+      pz * organicWave,
+    );
+  }
+  leaderSpire.computeVertexNormals();
+  parts.push(leaderSpire);
+
+  // Softly nestled overlapping evergreen needle collars hugging the leader spire
+  const spireCollars: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [0.02, 8.70, -0.02, 0.44, 0.34],
+    [-0.02, 9.18, 0.02, 0.30, 0.30],
+    [0.01, 9.56, -0.01, 0.17, 0.26],
   ];
-  for (const [sx, sy, sz, sr, sh] of spireClusters) {
-    const tip = new THREE.SphereGeometry(sr, 7, 5);
-    tip.scale(1.0, sh / sr, 0.92);
-    tip.rotateY(rand() * Math.PI * 2);
-    tip.translate(sx, sy, sz);
-    tip.computeVertexNormals();
-    parts.push(tip);
+  for (const [sx, sy, sz, sr, sh] of spireCollars) {
+    const collar = new THREE.SphereGeometry(sr, 7, 5);
+    collar.scale(1.0, sh / sr, 0.94);
+    collar.rotateY(rand() * Math.PI * 2);
+    collar.translate(sx, sy, sz);
+    collar.computeVertexNormals();
+    parts.push(collar);
   }
 
   const merged = mergeGeometries(parts);
@@ -318,11 +350,11 @@ function createSiberianCedarBoughGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-/** Tapered Siberian cedar trunk with basal root flare, organic subtle sway, and lower branch stubs. */
+/** Tapered Siberian cedar trunk extending all the way up to 9.75m inside the leader spire apex. */
 function createCedarTrunkGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const trunkH = 7.4;
-  const trunk = new THREE.CylinderGeometry(0.10, 0.36, trunkH, 8, 5);
+  const trunkH = 9.75;
+  const trunk = new THREE.CylinderGeometry(0.025, 0.36, trunkH, 8, 8);
   const pos = trunk.attributes.position;
 
   for (let i = 0; i < pos.count; i++) {
@@ -331,10 +363,10 @@ function createCedarTrunkGeometry(): THREE.BufferGeometry {
     const pz = pos.getZ(i);
     const t = THREE.MathUtils.clamp(py / trunkH, 0, 1);
 
-    // Subtle basal root flare near snowline + gentle natural wind bow
-    const flare = 1.0 + Math.pow(Math.max(0, 1.0 - t * 4.2), 2.2) * 0.42;
-    const bendX = Math.sin(t * Math.PI) * 0.09;
-    const bendZ = Math.sin(t * Math.PI * 0.8) * 0.06;
+    // Subtle basal root flare near snowline + gentle natural wind bow returning cleanly to spire axis at top
+    const flare = 1.0 + Math.pow(Math.max(0, 1.0 - t * 4.6), 2.2) * 0.42;
+    const bendX = Math.sin(t * Math.PI) * 0.08;
+    const bendZ = Math.sin(t * Math.PI) * 0.05;
     pos.setXYZ(i, px * flare + bendX, py, pz * flare + bendZ);
   }
   trunk.computeVertexNormals();
@@ -405,23 +437,24 @@ function createCedarBarkTexture(): THREE.DataTexture {
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
+  tex.anisotropy = 16;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
 
-/** Multi-trunk silver birch skeleton (3 graceful leaning white trunks + upper winter branches). */
+/** Multi-trunk silver birch skeleton (3 graceful leaning white trunks + fine secondary branches). */
 function createMultiTrunkBirchSkeletonGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
   const stems: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [0.0, 0.0, 7.4, 0.06, 0.04],
-    [0.24, 0.16, 6.5, -0.09, 0.07],
-    [-0.20, 0.22, 5.8, 0.07, -0.08],
+    [0.0, 0.0, 7.6, 0.06, 0.04],
+    [0.24, 0.16, 6.7, -0.09, 0.07],
+    [-0.20, 0.22, 6.0, 0.07, -0.08],
   ];
 
-  for (const [ox, oz, h, leanX, leanZ] of stems) {
-    const cyl = new THREE.CylinderGeometry(0.042, 0.125, h, 6, 3);
+  stems.forEach(([ox, oz, h, leanX, leanZ], stemIdx) => {
+    const cyl = new THREE.CylinderGeometry(0.036, 0.125, h, 6, 4);
     const pos = cyl.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const yNorm = (pos.getY(i) + h * 0.5) / h;
@@ -433,60 +466,153 @@ function createMultiTrunkBirchSkeletonGeometry(): THREE.BufferGeometry {
     cyl.computeVertexNormals();
     parts.push(cyl);
 
-    // Delicate upper boughs visible when winter leaves shed
-    for (let b = 0; b < 2; b++) {
-      const branchLen = 1.65 + b * 0.35;
-      const branch = new THREE.CylinderGeometry(0.016, 0.036, branchLen, 5, 1);
+    // Fine graceful secondary branches fanning out to carry the airy 26-cluster birch crown
+    for (let b = 0; b < 4; b++) {
+      const hFrac = 0.48 + b * 0.135;
+      const branchLen = 1.65 - b * 0.16;
+      const az = stemIdx * 2.1 + b * GOLDEN_ANGLE_RAD + 0.4;
+      const tilt = 0.54 + (b % 2) * 0.18;
+
+      const branch = new THREE.CylinderGeometry(0.012, 0.032, branchLen, 5, 1);
       branch.translate(0, branchLen * 0.5, 0);
-      branch.rotateZ((b === 0 ? 1 : -1) * 0.52);
-      branch.rotateY(b * 2.1 + ox * 4);
+      branch.rotateZ(tilt);
+      branch.rotateY(az);
+
+      const anchorCurve = hFrac * hFrac;
       branch.translate(
-        ox + leanX * h * (0.62 + b * 0.18),
-        h * (0.58 + b * 0.18),
-        oz + leanZ * h * (0.62 + b * 0.18),
+        ox + leanX * h * anchorCurve,
+        h * hFrac,
+        oz + leanZ * h * anchorCurve,
       );
       branch.computeVertexNormals();
       parts.push(branch);
     }
-  }
+  });
 
   return mergeGeometries(parts);
 }
 
-/** Airy 9-cluster asymmetric birch leaf canopy with smooth indexed lobes, transferred normals & AO. */
+/**
+ * Airy botanical silver birch canopy sculpted from 26 smaller, softly flattened,
+ * organically tilted foliage discs/ellipsoids (`r = 0.38..0.62m`) with per-cluster
+ * multi-tone vertex colors & `aClusterSeed` for gentle wind flutter and rich autumn
+ * gold/amber/russet variation (zero potato spheres, zero pixelated discard holes).
+ */
 function createBirchCanopyGeometry(): THREE.BufferGeometry {
   const rand = seededRandom(3407);
-  const lobes: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [0.12, 6.45, 0.08, 1.24, 1.26],
-    [1.02, 5.55, 0.62, 1.05, 1.15],
-    [-0.92, 5.25, 0.52, 1.02, 1.12],
-    [0.44, 4.75, -0.88, 0.96, 1.08],
-    [-0.52, 6.95, -0.28, 0.92, 1.24],
-    [0.68, 6.85, -0.45, 0.86, 1.18],
-    [-1.12, 4.25, -0.24, 0.82, 1.02],
-    [0.95, 4.35, -0.32, 0.84, 1.04],
-    [0.05, 7.65, 0.18, 0.72, 1.15],
+  // 26 curated airy foliage clusters distributed organically along the 3 leaning silver birch stems
+  const clusters: ReadonlyArray<
+    readonly [number, number, number, number, number, number, number]
+  > = [
+    // [x, y, z, radius, yFlatRatio, tiltX, tiltZ]
+    // Upper graceful crown tips (y = 6.9..8.1m)
+    [0.36, 8.05, 0.24, 0.42, 0.62, 0.18, -0.14],
+    [-0.18, 7.82, 0.48, 0.45, 0.58, -0.22, 0.20],
+    [0.78, 7.54, -0.14, 0.48, 0.56, 0.16, -0.28],
+    [-0.64, 7.36, 0.18, 0.50, 0.60, -0.14, 0.26],
+    [0.14, 7.42, -0.58, 0.46, 0.55, -0.25, -0.12],
+    [0.52, 7.12, 0.72, 0.52, 0.58, 0.24, -0.18],
+    // Mid-upper airy canopy spray (y = 5.8..6.95m)
+    [-0.98, 6.72, 0.68, 0.54, 0.56, 0.20, 0.30],
+    [1.18, 6.58, 0.32, 0.56, 0.54, 0.14, -0.32],
+    [-0.36, 6.64, -0.96, 0.52, 0.58, -0.28, 0.15],
+    [0.82, 6.45, -0.84, 0.54, 0.55, -0.24, -0.24],
+    [0.08, 6.48, 1.08, 0.56, 0.58, 0.30, 0.08],
+    [-1.24, 6.12, -0.28, 0.58, 0.55, -0.16, 0.34],
+    [1.36, 5.96, -0.38, 0.54, 0.54, -0.18, -0.30],
+    [-0.58, 6.08, 1.16, 0.52, 0.60, 0.28, 0.22],
+    // Mid-lower weeping birch boughs (y = 4.7..5.8m)
+    [0.92, 5.64, 1.12, 0.60, 0.52, 0.26, -0.26],
+    [-1.48, 5.38, 0.42, 0.58, 0.54, 0.18, 0.35],
+    [0.34, 5.42, -1.28, 0.56, 0.55, -0.32, -0.10],
+    [-0.96, 5.26, -1.04, 0.54, 0.56, -0.26, 0.28],
+    [1.56, 5.18, 0.48, 0.52, 0.52, 0.16, -0.36],
+    [-0.22, 5.12, 1.46, 0.54, 0.56, 0.34, 0.10],
+    [1.12, 4.92, -1.02, 0.56, 0.54, -0.24, -0.28],
+    // Lower delicate sunlit skirt tufts (y = 3.8..4.75m)
+    [-1.32, 4.46, -0.42, 0.48, 0.54, -0.14, 0.32],
+    [1.24, 4.38, 0.88, 0.50, 0.52, 0.24, -0.30],
+    [-0.78, 4.22, 1.08, 0.46, 0.56, 0.28, 0.22],
+    [0.54, 4.14, -1.16, 0.44, 0.54, -0.28, -0.14],
+    [-0.14, 3.88, -0.68, 0.39, 0.58, -0.20, 0.16],
   ];
 
   const parts: THREE.BufferGeometry[] = [];
-  for (const [x, y, z, r, yScale] of lobes) {
-    const sphere = new THREE.SphereGeometry(r, 9, 6);
+  const perPartSeeds: number[] = [];
+  const perPartVertCounts: number[] = [];
+
+  for (let cIdx = 0; cIdx < clusters.length; cIdx++) {
+    const [x, y, z, r, yFlat, tiltX, tiltZ] = clusters[cIdx]!;
+    const sphere = new THREE.SphereGeometry(r, 8, 5);
     const pos = sphere.attributes.position;
     const phase = rand() * Math.PI * 2;
+    const xStretch = 0.90 + rand() * 0.26;
+    const zStretch = 0.88 + rand() * 0.24;
+
     for (let i = 0; i < pos.count; i++) {
       const px = pos.getX(i);
       const py = pos.getY(i);
       const pz = pos.getZ(i);
       const az = Math.atan2(pz, px);
-      const organic = 1.0 + 0.11 * Math.sin(az * 3.0 + phase) + 0.08 * Math.cos(py * 2.5 + phase);
-      pos.setXYZ(i, px * organic, py * yScale * organic, pz * organic);
+      // Soft multi-lobe botanical leaf-bunch contour (periodic around azimuth so mesh stays seamless)
+      const organic =
+        1.0 +
+        0.14 * Math.sin(az * 3.0 + phase) +
+        0.09 * Math.cos(az * 5.0 - phase * 0.7) +
+        0.08 * Math.sin(py * 3.8 + phase);
+      pos.setXYZ(
+        i,
+        px * xStretch * organic,
+        py * yFlat * organic,
+        pz * zStretch * organic,
+      );
     }
-    sphere.computeVertexNormals();
+
+    sphere.rotateX(tiltX);
+    sphere.rotateZ(tiltZ);
+    sphere.rotateY(rand() * Math.PI * 2);
     sphere.translate(x, y, z);
+    sphere.computeVertexNormals();
+
     parts.push(sphere);
+    // Deterministic well-distributed cluster tone seed in [0..1] for gold/amber/russet variation
+    perPartSeeds.push(((cIdx * 0.61803398875 + rand() * 0.22) % 1 + 1) % 1);
+    perPartVertCounts.push(pos.count);
   }
+
   const merged = mergeGeometries(parts);
-  applyFoliageShadingAttributes(merged, 3.4, 8.6, 2.25, 0.62, 0.45);
+  applyFoliageShadingAttributes(merged, 3.4, 8.4, 2.15, 0.58, 0.42);
+
+  // Stamp per-cluster `aClusterSeed` and subtle per-cluster botanical luminance variation into vertex colors
+  const totalVerts = merged.attributes.position.count;
+  const clusterSeeds = new Float32Array(totalVerts);
+  const colorAttr = merged.attributes.color as THREE.BufferAttribute;
+
+  let offset = 0;
+  for (let cIdx = 0; cIdx < perPartVertCounts.length; cIdx++) {
+    const count = perPartVertCounts[cIdx]!;
+    const seed = perPartSeeds[cIdx]!;
+    // Subtle sunlit top vs warm amber-russet interior tonal modulation across the 26 clusters
+    const lumMul = 0.88 + seed * 0.22;
+    const warmR = 0.96 + seed * 0.10;
+    const warmG = 0.94 + (1.0 - Math.abs(seed - 0.45)) * 0.10;
+    const warmB = 0.88 + (1.0 - seed) * 0.12;
+
+    for (let i = 0; i < count; i++) {
+      const vi = offset + i;
+      clusterSeeds[vi] = seed;
+      colorAttr.setXYZ(
+        vi,
+        colorAttr.getX(vi) * lumMul * warmR,
+        colorAttr.getY(vi) * lumMul * warmG,
+        colorAttr.getZ(vi) * lumMul * warmB,
+      );
+    }
+    offset += count;
+  }
+
+  colorAttr.needsUpdate = true;
+  merged.setAttribute('aClusterSeed', new THREE.BufferAttribute(clusterSeeds, 1));
   return merged;
 }
 
@@ -528,6 +654,7 @@ function createBirchBarkTexture(): THREE.DataTexture {
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
+  tex.anisotropy = 16;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -633,10 +760,11 @@ const CEDAR_INSTANCE_PALETTE = [
 ] as const;
 
 /**
- * Instanced sculpted Siberian cedars/pines (8 golden-angle drooping bough whorls,
- * furrowed bark, vertex AO, and per-instance color variation) and multi-trunk silver
- * birches with GPU 4×4 Bayer camera-sightline & proximity dissolve so orbiting around
- * any house is always 100% unobstructed.
+ * Instanced sculpted Siberian cedars/pines (10 golden-angle drooping bough whorls +
+ * continuous connected tapered leader spire, full-height 9.75m furrowed bark trunk,
+ * vertex AO, per-instance color variation) and multi-trunk silver birches (26 airy
+ * fluttering foliage clusters with rich autumn gold/amber/russet tones) driven by GPU
+ * smooth vertex-shader maquette tuck occlusion (zero checkerboard holes!).
  */
 export function SeasonalFoliage() {
   const cedarCrownRef = useRef<THREE.InstancedMesh>(null);
@@ -714,12 +842,11 @@ export function SeasonalFoliage() {
     const mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#FFFFFF'),
       vertexColors: true,
-      roughness: 0.78,
+      roughness: 0.74,
       metalness: 0.0,
-      alphaTest: 0.35,
     });
 
-    mat.customProgramCacheKey = () => 'kedr-seasonal-birch-canopy-v2';
+    mat.customProgramCacheKey = () => 'kedr-seasonal-birch-canopy-v3';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uLeafDensity = GlobalSeasonalUniforms.uLeafDensity;
       shader.uniforms.uFoliageWarmth = GlobalSeasonalUniforms.uFoliageWarmth;
@@ -727,54 +854,78 @@ export function SeasonalFoliage() {
 
       shader.vertexShader = /* glsl */ `
         attribute float aTreeSeed;
+        attribute float aClusterSeed;
         uniform float uLeafDensity;
         uniform float uTime;
         varying float vBirchSeed;
+        varying float vClusterSeed;
         varying vec3 vLocalCrownPos;
       \n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
         /* glsl */ `#include <begin_vertex>
         vBirchSeed = aTreeSeed;
+        vClusterSeed = aClusterSeed;
         vLocalCrownPos = position;
 
-        // Smoothly bud/shrink foliage around upper crown center (0, 5.6, 0) as uLeafDensity transitions 0 <-> 1
-        vec3 crownPivot = vec3( 0.0, 5.6, 0.0 );
-        float budScale = smoothstep( 0.04, 0.55, uLeafDensity );
-        transformed = crownPivot + ( transformed - crownPivot ) * budScale;
+        // Smoothly bud/retract airy clusters in spring/winter; cleanly collapse to 0 in deep winter
+        // (zero fragment discard, zero pixelated black squares!)
+        if ( uLeafDensity < 0.04 ) {
+          transformed *= 0.0;
+        } else {
+          vec3 crownPivot = vec3( 0.0, 5.7, 0.0 );
+          float clusterDelay = ( aClusterSeed - 0.5 ) * 0.16;
+          float budScale = smoothstep( 0.04, 0.62, clamp( uLeafDensity + clusterDelay, 0.0, 1.0 ) );
+          transformed = crownPivot + ( transformed - crownPivot ) * budScale;
 
-        // Gentle wind sway in spring/summer/autumn
-        float swayAmt = smoothstep( 2.8, 7.5, transformed.y ) * 0.08 * budScale;
-        transformed.x += sin( uTime * 1.15 + aTreeSeed * 19.0 + transformed.y * 0.6 ) * swayAmt;
-        transformed.z += cos( uTime * 0.92 + aTreeSeed * 13.0 ) * swayAmt * 0.7;
+          // Organic airy birch leaf flutter — individual cluster phase + height-weighted breeze
+          float flutterPhase = uTime * 1.45 + aTreeSeed * 19.0 + aClusterSeed * 11.3;
+          float swayAmt = smoothstep( 3.0, 8.0, transformed.y ) * 0.095 * budScale;
+          transformed.x += sin( flutterPhase + transformed.y * 0.55 ) * swayAmt;
+          transformed.y += sin( flutterPhase * 1.6 + aClusterSeed * 6.28 ) * swayAmt * 0.28;
+          transformed.z += cos( flutterPhase * 0.86 + aTreeSeed * 13.0 ) * swayAmt * 0.72;
+        }
         `,
       );
 
       shader.fragmentShader = /* glsl */ `
-        uniform float uLeafDensity;
         uniform float uFoliageWarmth;
         varying float vBirchSeed;
+        varying float vClusterSeed;
         varying vec3 vLocalCrownPos;
       \n${shader.fragmentShader}`.replace(
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
-        // Dissolve leaves completely in winter so bare silver birch skeletons stand clean
-        float leafHash = fract( sin( dot( floor( vLocalCrownPos * 9.5 ), vec3( 12.9898, 78.233, 37.719 ) ) + vBirchSeed * 43.0 ) * 43758.5453 );
-        if ( uLeafDensity < 0.06 || leafHash > uLeafDensity * 1.05 ) {
-          discard;
-        }
+        // Smooth continuous organic leaf-dapple modulation (no blocky voxel floor/discard!)
+        float dapple = 0.5 + 0.5 * (
+          sin( vLocalCrownPos.x * 5.2 + vClusterSeed * 14.0 ) *
+          cos( vLocalCrownPos.z * 4.8 + vBirchSeed * 11.0 ) * 0.6 +
+          sin( vLocalCrownPos.y * 6.4 + vClusterSeed * 9.0 ) * 0.4
+        );
+        float toneSeed = fract( vClusterSeed * 0.78 + vBirchSeed * 0.37 );
 
-        // Spring fresh green -> Summer lush green -> Autumn golden-copper birch palette
-        vec3 springGreen = vec3( 0.45, 0.68, 0.32 );
-        vec3 summerLush = vec3( 0.27, 0.50, 0.23 );
-        vec3 autumnGold = mix( vec3( 0.93, 0.71, 0.22 ), vec3( 0.84, 0.43, 0.15 ), fract( vBirchSeed * 3.7 + leafHash * 0.35 ) );
+        // Spring tender birch green -> Summer rich Nordic green -> Autumn multi-tone gold/amber/russet
+        vec3 springCol = mix( vec3( 0.36, 0.60, 0.25 ), vec3( 0.56, 0.76, 0.35 ), toneSeed );
+        vec3 summerCol = mix( vec3( 0.21, 0.44, 0.19 ), vec3( 0.36, 0.58, 0.26 ), toneSeed );
+
+        // Rich 4-stop autumn Siberian birch palette: lemon-gold -> birch gold -> deep amber -> russet copper
+        vec3 autumnGoldLight = vec3( 0.96, 0.79, 0.28 );
+        vec3 autumnGoldRich = vec3( 0.91, 0.64, 0.18 );
+        vec3 autumnAmber = vec3( 0.84, 0.46, 0.15 );
+        vec3 autumnRusset = vec3( 0.72, 0.31, 0.12 );
+
+        vec3 autumnCol = toneSeed < 0.35
+          ? mix( autumnGoldLight, autumnGoldRich, toneSeed / 0.35 )
+          : toneSeed < 0.72
+            ? mix( autumnGoldRich, autumnAmber, ( toneSeed - 0.35 ) / 0.37 )
+            : mix( autumnAmber, autumnRusset, ( toneSeed - 0.72 ) / 0.28 );
 
         float summerMix = clamp( uFoliageWarmth * 4.0, 0.0, 1.0 );
         float autumnMix = smoothstep( 0.24, 0.95, uFoliageWarmth );
-        vec3 seasonalCol = mix( springGreen, summerLush, summerMix );
-        seasonalCol = mix( seasonalCol, autumnGold, autumnMix );
+        vec3 seasonalCol = mix( springCol, summerCol, summerMix );
+        seasonalCol = mix( seasonalCol, autumnCol, autumnMix );
 
-        // Multiply into diffuseColor.rgb (which already carries crown vertex-AO from #include <color_fragment>)
-        diffuseColor.rgb *= seasonalCol * ( 0.86 + 0.26 * leafHash );
+        // Multiply into diffuseColor.rgb (preserves smooth crown AO + per-cluster vertex color variation)
+        diffuseColor.rgb *= seasonalCol * ( 0.88 + 0.22 * dapple );
         `,
       );
     };

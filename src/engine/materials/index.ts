@@ -30,5 +30,6 @@ export {
   getRoofPbrTextures,
   getTerrainGroundTextures,
   getWoodPbrTextures,
+  prewarmAllMaterialsAsync,
 } from './woodTextureFactory';
 export type { SurfacePbrTextureSet, WoodPbrTextureSet } from './woodTextureFactory';

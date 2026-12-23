@@ -32,9 +32,9 @@ export const GlobalSeasonalUniforms: GlobalSeasonalUniformMap = {
 export const GlobalAtmosphereUniforms = GlobalSeasonalUniforms;
 
 /**
- * Shared live GPU camera-occlusion uniforms driving zero-CPU-cost 4×4 Bayer dithered
- * tree dissolve whenever perimeter conifers or birches pass between the camera and
- * the active inspected house / Plot #4.
+ * Shared live GPU camera-occlusion uniforms driving zero-CPU-cost smooth vertex-shader
+ * architectural maquette tuck/scale-down whenever perimeter conifers or birches cross
+ * directly in front of the camera lens or sightline to the inspected house / Plot #4.
  */
 export interface GlobalCameraOcclusionUniformMap {
   readonly uCamPos: { value: THREE.Vector3 };
@@ -90,6 +90,7 @@ const SCANNER_START_Y = -0.35;
 const SCANNER_END_Y = 9.8;
 
 let storeWatchInitialized = false;
+let seasonalUniformsInitialized = false;
 let lastWatchedWallSignature = '';
 
 function computeWallSignature(): string {
@@ -161,12 +162,22 @@ export function updateGlobalSeasonalUniforms(delta: number): void {
 
   GlobalSeasonalUniforms.uTime.value += dt;
 
-  // ~1.2s physical snow melt / accumulation settle (exponential damping smoothTime = 0.38)
-  damp(GlobalSeasonalUniforms.uSnowAmount, 'value', targets.snowAmount, 0.38, dt);
-  damp(GlobalSeasonalUniforms.uWetness, 'value', targets.wetness, 0.45, dt);
-  damp(GlobalSeasonalUniforms.uFoliageWarmth, 'value', targets.foliageWarmth, 0.5, dt);
-  damp(GlobalSeasonalUniforms.uLeafDensity, 'value', targets.leafDensity, 0.48, dt);
-  damp(GlobalSeasonalUniforms.uInteriorGlow, 'value', targetGlow, 0.32, dt);
+  // Snap to hydrated initial season/time on frame 0 (e.g. `#cfg=` deep links opened in Autumn/Summer)
+  if (!seasonalUniformsInitialized) {
+    seasonalUniformsInitialized = true;
+    GlobalSeasonalUniforms.uSnowAmount.value = targets.snowAmount;
+    GlobalSeasonalUniforms.uWetness.value = targets.wetness;
+    GlobalSeasonalUniforms.uFoliageWarmth.value = targets.foliageWarmth;
+    GlobalSeasonalUniforms.uLeafDensity.value = targets.leafDensity;
+    GlobalSeasonalUniforms.uInteriorGlow.value = targetGlow;
+  } else {
+    // ~1.2s physical snow melt / accumulation settle (exponential damping smoothTime = 0.38)
+    damp(GlobalSeasonalUniforms.uSnowAmount, 'value', targets.snowAmount, 0.38, dt);
+    damp(GlobalSeasonalUniforms.uWetness, 'value', targets.wetness, 0.45, dt);
+    damp(GlobalSeasonalUniforms.uFoliageWarmth, 'value', targets.foliageWarmth, 0.5, dt);
+    damp(GlobalSeasonalUniforms.uLeafDensity, 'value', targets.leafDensity, 0.48, dt);
+    damp(GlobalSeasonalUniforms.uInteriorGlow, 'value', targetGlow, 0.32, dt);
+  }
 
   if (scannerSweepActive) {
     scannerSweepElapsed += dt;
@@ -491,7 +502,6 @@ const TREE_OCCLUSION_VERTEX_HEADER = /* glsl */ `
 uniform vec3 uCamPos;
 uniform vec3 uFocusPos;
 uniform float uFocusActive;
-varying float vKedrTreeVis;
 `;
 
 const TREE_OCCLUSION_VERTEX_BODY = /* glsl */ `
@@ -505,52 +515,44 @@ const TREE_OCCLUSION_VERTEX_BODY = /* glsl */ `
   vec2 kedrCamXZ = uCamPos.xz;
   vec2 kedrFocusXZ = uFocusPos.xz;
 
-  // 1. Camera proximity clearance (dissolves any tree intruding near camera lens in all modes)
+  // 1. Tight camera lens proximity clearance (dCam < 5.2m)
   float kedrDCam = length( kedrTreeXZ - kedrCamXZ );
-  float kedrProxOuter = mix( 7.6, 9.5, uFocusActive );
-  float kedrProxInner = mix( 3.2, 4.4, uFocusActive );
-  float kedrProxBlock = 1.0 - smoothstep( kedrProxInner, kedrProxOuter, kedrDCam );
+  float kedrProxBlock = 1.0 - smoothstep( 2.0, 5.2, kedrDCam );
 
-  // 2. Camera-to-focus sightline capsule dissolve (t in [-0.08, 0.92], radius ~8.2m)
-  vec2 kedrSeg = kedrFocusXZ - kedrCamXZ;
-  float kedrSegLen = max( length( kedrSeg ), 0.001 );
-  vec2 kedrSegDir = kedrSeg / kedrSegLen;
-  vec2 kedrToTree = kedrTreeXZ - kedrCamXZ;
-  float kedrProj = dot( kedrToTree, kedrSegDir );
-  float kedrT = kedrProj / kedrSegLen;
+  // 2. Tight surgical sightline cone between camera and active house (t in [0.10, 0.78], perpDist < 4.8m)
+  float kedrRayBlock = 0.0;
+  if ( uFocusActive > 0.01 ) {
+    vec2 kedrSeg = kedrFocusXZ - kedrCamXZ;
+    float kedrSegLen = max( length( kedrSeg ), 0.001 );
+    vec2 kedrSegDir = kedrSeg / kedrSegLen;
+    vec2 kedrToTree = kedrTreeXZ - kedrCamXZ;
+    float kedrProj = dot( kedrToTree, kedrSegDir );
+    float kedrT = kedrProj / kedrSegLen;
 
-  float kedrAlongMask = smoothstep( -0.14, 0.02, kedrT ) * ( 1.0 - smoothstep( 0.78, 0.94, kedrT ) );
-  float kedrClampedProj = clamp( kedrProj, -kedrSegLen * 0.08, kedrSegLen * 0.92 );
-  float kedrPerpDist = length( kedrToTree - kedrSegDir * kedrClampedProj );
-  float kedrRayBlock = kedrAlongMask * ( 1.0 - smoothstep( 4.6, 8.4, kedrPerpDist ) ) * uFocusActive;
+    float kedrAlongMask = smoothstep( 0.06, 0.14, kedrT ) * ( 1.0 - smoothstep( 0.72, 0.82, kedrT ) );
+    float kedrClampedProj = clamp( kedrProj, kedrSegLen * 0.10, kedrSegLen * 0.78 );
+    float kedrPerpDist = length( kedrToTree - kedrSegDir * kedrClampedProj );
+    kedrRayBlock = kedrAlongMask * ( 1.0 - smoothstep( 1.9, 4.8, kedrPerpDist ) ) * uFocusActive;
+  }
 
-  vKedrTreeVis = clamp( 1.0 - max( kedrProxBlock, kedrRayBlock ), 0.0, 1.0 );
+  float kedrVis = clamp( 1.0 - max( kedrProxBlock, kedrRayBlock ), 0.0, 1.0 );
+  float kedrSmoothVis = kedrVis * kedrVis * ( 3.0 - 2.0 * kedrVis );
 
-  // Collapse fully dissolved trees cleanly at vertex stage for zero fragment overdraw
-  if ( vKedrTreeVis < 0.12 ) {
+  // Architectural maquette smooth tuck toward ground root (0, 0, 0) — zero checkerboard discard!
+  if ( kedrSmoothVis < 0.05 ) {
     transformed *= 0.0;
+  } else if ( kedrSmoothVis < 0.999 ) {
+    transformed.xz *= mix( 0.08, 1.0, kedrSmoothVis );
+    transformed.y *= kedrSmoothVis;
   }
 }
 `;
 
-const TREE_OCCLUSION_FRAGMENT_HEADER = /* glsl */ `
-varying float vKedrTreeVis;
-
-float kedrBayer4x4( vec2 fragCoord ) {
-  vec2 cell = floor( mod( fragCoord, 4.0 ) );
-  float x1 = floor( cell.x * 0.5 );
-  float x0 = cell.x - 2.0 * x1;
-  float y1 = floor( cell.y * 0.5 );
-  float y0 = cell.y - 2.0 * y1;
-  float bLow = 2.0 * abs( x0 - y0 ) + y0;
-  float bHigh = 2.0 * abs( x1 - y1 ) + y1;
-  return ( 4.0 * bLow + bHigh + 0.5 ) / 16.0;
-}
-`;
-
 /**
- * Patches instanced tree materials (trunks & crowns) with GPU-only camera-proximity and
- * sightline-capsule 4×4 Bayer ordered dithered dissolve. Zero alpha-sort artifacts,
+ * Patches instanced tree materials (trunks & crowns) with a GPU-only smooth vertex-shader
+ * architectural maquette tuck/scale-down whenever a tree enters the camera lens proximity
+ * (`dCam < 5.2m`) or crosses directly along the sightline to the inspected house (`perpDist < 4.8m`,
+ * `t ∈ [0.10, 0.78]`). Zero screen-space checkerboard discard, zero alpha-sort artifacts,
  * zero per-frame CPU tree iteration, and composable with `patchSeasonalMaterial`.
  */
 export function patchCameraTreeOcclusion<T extends THREE.Material>(material: T): T {
@@ -567,7 +569,7 @@ export function patchCameraTreeOcclusion<T extends THREE.Material>(material: T):
 
   material.customProgramCacheKey = function treeOccCacheKey(): string {
     const base = prevCacheKey ? prevCacheKey() : '';
-    return `${base}|kedr-tree-occ-v1`;
+    return `${base}|kedr-tree-occ-v2`;
   };
 
   material.onBeforeCompile = function treeOccOnBeforeCompile(
@@ -584,26 +586,11 @@ export function patchCameraTreeOcclusion<T extends THREE.Material>(material: T):
 
     if (
       shader.vertexShader.includes('#include <project_vertex>') &&
-      !shader.vertexShader.includes('vKedrTreeVis')
+      !shader.vertexShader.includes('kedrSmoothVis')
     ) {
       shader.vertexShader = `${TREE_OCCLUSION_VERTEX_HEADER}\n${shader.vertexShader}`.replace(
         '#include <project_vertex>',
         `${TREE_OCCLUSION_VERTEX_BODY}\n#include <project_vertex>`,
-      );
-    }
-
-    if (
-      shader.fragmentShader.includes('#include <clipping_planes_fragment>') &&
-      !shader.fragmentShader.includes('kedrBayer4x4')
-    ) {
-      shader.fragmentShader = `${TREE_OCCLUSION_FRAGMENT_HEADER}\n${shader.fragmentShader}`.replace(
-        '#include <clipping_planes_fragment>',
-        /* glsl */ `#include <clipping_planes_fragment>
-        if ( vKedrTreeVis < 0.995 ) {
-          if ( vKedrTreeVis < 0.12 || vKedrTreeVis < kedrBayer4x4( gl_FragCoord.xy ) ) {
-            discard;
-          }
-        }`,
       );
     }
   };
