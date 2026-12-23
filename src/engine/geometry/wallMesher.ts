@@ -415,10 +415,14 @@ function resolveFaceRoles(
   frame: WallFrame,
   isPererubTail: boolean,
 ): { readonly posN: HouseMaterialRole; readonly negN: HouseMaterialRole; readonly core: HouseMaterialRole } {
+  // Any projecting exterior pererub tail is exposed to weather and matches the exterior timber facade
+  if (isPererubTail) {
+    return { posN: 'facade_timber', negN: 'facade_timber', core: 'facade_timber' };
+  }
   if (wall.role !== 'exterior') {
     return { posN: 'interior_wall', negN: 'interior_wall', core: 'interior_wall' };
   }
-  if (isPererubTail || frame.outSign === 0) {
+  if (frame.outSign === 0) {
     return { posN: 'facade_timber', negN: 'facade_timber', core: 'facade_timber' };
   }
   if (frame.outSign === 1) {
@@ -443,6 +447,7 @@ function emitBeveledCoursePrism(
   stage: number,
   buildOrder: number,
   isPererubTail: boolean,
+  thicknessInset = 0,
 ): void {
   const segLen = sB - sA;
   const hA = yTopA - yBotA;
@@ -451,7 +456,7 @@ function emitBeveledCoursePrism(
     return;
   }
 
-  const ht = frame.halfThickness;
+  const ht = Math.max(0.02, frame.halfThickness - thicknessInset);
   const cA = hA > 1e-4 ? Math.min(nominalChamfer, hA * 0.28, ht * 0.25) : 0;
   const cB = hB > 1e-4 ? Math.min(nominalChamfer, hB * 0.28, ht * 0.25) : 0;
 
@@ -649,6 +654,7 @@ function emitCltPanelSlice(
   seamRight: boolean,
   stage: number,
   buildOrder: number,
+  thicknessInset = 0,
 ): void {
   const segLen = sB - sA;
   const hA = yTopA - yBotA;
@@ -670,7 +676,7 @@ function emitCltPanelSlice(
   const yBotBR = lerpY(yBotA, yBotB, sBR);
   const yTopBR = lerpY(yTopA, yTopB, sBR);
 
-  const ht = frame.halfThickness;
+  const ht = Math.max(0.02, frame.halfThickness - thicknessInset);
   const roles = resolveFaceRoles(wall, frame, false);
   const anchor = wallPoint(frame, (sA + sB) * 0.5, Math.min(yBotA, yBotB), 0);
 
@@ -956,28 +962,60 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
     // Determine exact horizontal span `[sMin, sMax]` along wall axis
     const ht = frame.halfThickness;
     const pererubExt = isClt ? 0 : metrics.pererubLengthM;
-    // Slight epsilon on Z-dominant walls eliminates coplanar Z-fighting at 90° flush CLT corners
-    const zAxisInset = Math.abs(frame.tz) > Math.abs(frame.tx) ? 0.0005 : 0;
+    // Deterministic axis-dependent micro-inset eliminates coplanar Z-fighting at 90° corners & pererubs
+    const isZDominant = Math.abs(frame.tz) > Math.abs(frame.tx);
+    const zAxisInset = isZDominant ? 0.0018 : 0;
+
+    // Verify pererub tails actually project OUTSIDE `floor.slabPolygon` (never into concave corners or collinear joins!)
+    const hasSlab = floor.slabPolygon.length >= 3;
+    const startTailPt = wallPoint(frame, -0.14, 0, 0);
+    const endTailPt = wallPoint(frame, frame.length + 0.14, 0, 0);
+    const hasCollinearExteriorAt = (endpoint: Vec2): boolean => {
+      if (wall.role !== 'exterior') return false;
+      for (const other of floor.walls) {
+        if (other.id === wall.id || other.role !== 'exterior') continue;
+        const touchesStart = Math.hypot(other.start[0] - endpoint[0], other.start[1] - endpoint[1]) < 0.06;
+        const touchesEnd = Math.hypot(other.end[0] - endpoint[0], other.end[1] - endpoint[1]) < 0.06;
+        if (!touchesStart && !touchesEnd) continue;
+        const odx = other.end[0] - other.start[0];
+        const odz = other.end[1] - other.start[1];
+        const olen = Math.hypot(odx, odz) || 1;
+        const dot = Math.abs((odx / olen) * frame.tx + (odz / olen) * frame.tz);
+        if (dot > 0.96) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const effectivePererubStart =
+      Boolean(wall.pererubStart) &&
+      (!hasSlab || !pointInPolygonXZ(startTailPt[0], startTailPt[2], floor.slabPolygon, 0.02)) &&
+      !hasCollinearExteriorAt(wall.start);
+    const effectivePererubEnd =
+      Boolean(wall.pererubEnd) &&
+      (!hasSlab || !pointInPolygonXZ(endTailPt[0], endTailPt[2], floor.slabPolygon, 0.02)) &&
+      !hasCollinearExteriorAt(wall.end);
 
     let sMin = 0;
     let sMax = frame.length;
     if (!isClt) {
-      if (wall.pererubStart) {
+      if (effectivePererubStart) {
         sMin = -pererubExt;
       } else if (wall.role === 'exterior') {
         sMin = -(ht - zAxisInset);
       }
-      if (wall.pererubEnd) {
+      if (effectivePererubEnd) {
         sMax = frame.length + pererubExt;
       } else if (wall.role === 'exterior') {
         sMax = frame.length + (ht - zAxisInset);
       }
     } else {
       // Modern flush 90° CLT corners — zero corner pererubs
-      if (wall.role === 'exterior' || wall.pererubStart) {
+      if (wall.role === 'exterior' || effectivePererubStart) {
         sMin = -(ht - zAxisInset);
       }
-      if (wall.role === 'exterior' || wall.pererubEnd) {
+      if (wall.role === 'exterior' || effectivePererubEnd) {
         sMax = frame.length + (ht - zAxisInset);
       }
     }
@@ -1009,6 +1047,7 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
         false,
         mainStage,
         wallOrderBase * 0.65,
+        isZDominant,
       );
     } else {
       emitTimberCoursesRegion(
@@ -1028,6 +1067,9 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
         mainStage,
         floor.level === 1 ? 0.0 : 0.2,
         floor.level === 1 ? 0.92 : 0.68,
+        effectivePererubStart,
+        effectivePererubEnd,
+        isZDominant,
       );
     }
 
@@ -1066,6 +1108,7 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
             true,
             ASSEMBLY_STAGES.FLOOR2_AND_GABLES,
             0.72 + wallOrderBase * 0.25,
+            isZDominant,
           );
         } else {
           emitTimberCoursesRegion(
@@ -1085,12 +1128,15 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
             ASSEMBLY_STAGES.FLOOR2_AND_GABLES,
             0.7,
             0.98,
+            false,
+            false,
+            isZDominant,
           );
         }
       }
     }
 
-    // Section cap strip at `effectiveMainTopY` for Dollhouse cutaway mode
+    // Section cap strip at `effectiveMainTopY` for Dollhouse cutaway mode (+0.004m above cut wall top)
     emitWallSectionCap(
       sectionCapBatcher,
       frame,
@@ -1100,9 +1146,12 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
       openings,
       wall.extendsToRoof ? roofProfile : null,
       mainStage,
+      isZDominant,
     );
 
     // Signature vertical white corner trim boards (Begonia & Junko `white_plank`)
+    // Only on TRUE exterior convex corners (strictly outside slab, never collinear mid-wall or interior stubs),
+    // cleanly offset proud (+0.008m outside wall/pererub faces) with zero coplanar overlap!
     if (
       !isClt &&
       wall.role === 'exterior' &&
@@ -1113,18 +1162,20 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
           ? 'white_accent'
           : 'trim';
 
-      const plankThickness = 0.022;
-      const plankWidth = frame.thickness + 0.026;
-      const plankHeight = Math.max(0, effectiveMainTopY - floorBaseY);
+      const plankThickness = 0.028;
+      // +0.008m proud on BOTH wall side faces (total +0.016m wider than wall thickness)
+      const plankWidth = frame.thickness + 0.016;
+      const plankHeight = Math.max(0, effectiveMainTopY - floorBaseY - 0.004);
 
       if (plankHeight > 0.05) {
-        const yCenter = floorBaseY + plankHeight * 0.5;
+        const yCenter = floorBaseY + 0.002 + plankHeight * 0.5;
         const axisT: Vec3 = [frame.tx, 0, frame.tz];
         const axisU: Vec3 = [0, 1, 0];
         const axisN: Vec3 = [frame.nx, 0, frame.nz];
 
-        if (wall.pererubStart) {
-          const capCenter = wallPoint(frame, sMin - plankThickness * 0.45, yCenter, 0);
+        if (effectivePererubStart) {
+          // Center at sMin - 0.008 -> outer face at sMin - 0.022 (proud!), back face at sMin + 0.006 (non-coplanar!)
+          const capCenter = wallPoint(frame, sMin - 0.008, yCenter, 0);
           floorBatcher
             .bucket(cornerTrimRole)
             .addOrientedBox(
@@ -1140,8 +1191,8 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
               [capCenter[0], floorBaseY, capCenter[2]],
             );
         }
-        if (wall.pererubEnd) {
-          const capCenter = wallPoint(frame, sMax + plankThickness * 0.45, yCenter, 0);
+        if (effectivePererubEnd) {
+          const capCenter = wallPoint(frame, sMax + 0.008, yCenter, 0);
           floorBatcher
             .bucket(cornerTrimRole)
             .addOrientedBox(
@@ -1179,17 +1230,31 @@ function emitTimberCoursesRegion(
   stage: number,
   orderMin: number,
   orderMax: number,
+  effectivePererubStart: boolean,
+  effectivePererubEnd: boolean,
+  isZDominant: boolean,
 ): void {
-  const totalH = yRegionTop - yRegionBot;
+  const yInset = isZDominant ? 0.0018 : 0;
+  const yEffBot = yRegionBot + yInset;
+  const yEffTop = yRegionTop - yInset;
+  const totalH = yEffTop - yEffBot;
   if (totalH <= 1e-4) {
     return;
   }
-  const numCourses = Math.max(1, Math.ceil(totalH / courseHeight));
+  const thicknessInset = isZDominant ? 0.0018 : 0;
+  // Micro vertical course-seam shift on Z-dominant walls guarantees zero coplanar top/bottom caps or bevels at crossing corners
+  const seamShift = isZDominant ? 0.0024 : 0;
+  const numCourses = Math.max(1, Math.ceil((yRegionTop - yRegionBot) / courseHeight));
   const coreRole: HouseMaterialRole = wall.role === 'exterior' ? 'facade_timber' : 'interior_wall';
 
   for (let c = 0; c < numCourses; c++) {
-    const y0 = yRegionBot + c * courseHeight;
-    const y1 = Math.min(yRegionTop, y0 + courseHeight);
+    const rawY0 = c === 0 ? yEffBot : Math.max(yEffBot, yRegionBot + c * courseHeight + seamShift);
+    const rawY1 =
+      c === numCourses - 1
+        ? yEffTop
+        : Math.min(yEffTop, yRegionBot + (c + 1) * courseHeight + seamShift);
+    const y0 = rawY0;
+    const y1 = rawY1;
     if (y1 - y0 < 1e-4) {
       continue;
     }
@@ -1275,14 +1340,18 @@ function emitTimberCoursesRegion(
           ).length === 0);
 
       const capStartRole: HouseMaterialRole | null = leftExposed
-        ? isStartBoundary && wall.pererubStart
+        ? isStartBoundary && effectivePererubStart
           ? 'end_grain_timber'
-          : coreRole
+          : isPererubTail
+            ? 'facade_timber'
+            : coreRole
         : null;
       const capEndRole: HouseMaterialRole | null = rightExposed
-        ? isEndBoundary && wall.pererubEnd
+        ? isEndBoundary && effectivePererubEnd
           ? 'end_grain_timber'
-          : coreRole
+          : isPererubTail
+            ? 'facade_timber'
+            : coreRole
         : null;
 
       for (const seg of linearSegs) {
@@ -1302,6 +1371,7 @@ function emitTimberCoursesRegion(
           stage,
           buildOrder,
           isPererubTail,
+          thicknessInset,
         );
       }
     }
@@ -1322,10 +1392,15 @@ function emitCltWallRegion(
   requireRoofCoverage: boolean,
   stage: number,
   buildOrderBase: number,
+  isZDominant: boolean,
 ): void {
-  if (yRegionTop - yRegionBot <= 1e-4) {
+  const yInset = isZDominant ? 0.0018 : 0;
+  const yEffBot = yRegionBot + yInset;
+  const yEffTop = yRegionTop - yInset;
+  if (yEffTop - yEffBot <= 1e-4) {
     return;
   }
+  const thicknessInset = isZDominant ? 0.0018 : 0;
 
   const rawBreakpoints: number[] = [];
   const panelJointSet = new Set<number>();
@@ -1339,16 +1414,16 @@ function emitCltWallRegion(
   if (roofProfile) {
     rawBreakpoints.push(
       ...roofProfile.breakpoints,
-      ...roofProfile.crossingSAtY(yRegionBot),
-      ...roofProfile.crossingSAtY(yRegionTop),
+      ...roofProfile.crossingSAtY(yEffBot),
+      ...roofProfile.crossingSAtY(yEffTop),
     );
   }
   for (const op of openings) {
     rawBreakpoints.push(
       op.s0,
       op.s1,
-      ...op.crossingSAtY(yRegionBot),
-      ...op.crossingSAtY(yRegionTop),
+      ...op.crossingSAtY(yEffBot),
+      ...op.crossingSAtY(yEffTop),
     );
     if (op.isGableTriangle) {
       rawBreakpoints.push((op.s0 + op.s1) * 0.5);
@@ -1368,8 +1443,8 @@ function emitCltWallRegion(
     const linearSegs = sampleLinearVerticalSegments(
       sA,
       sB,
-      yRegionBot,
-      yRegionTop,
+      yEffBot,
+      yEffTop,
       openings,
       roofProfile,
       wallMaxTopY,
@@ -1398,6 +1473,7 @@ function emitCltWallRegion(
         seamRight,
         stage,
         order,
+        thicknessInset,
       );
     }
   }
@@ -1412,6 +1488,7 @@ function emitWallSectionCap(
   openings: readonly OpeningProfile[],
   roofProfile: WallRoofProfile | null,
   stage: number,
+  isZDominant: boolean,
 ): void {
   const rawBps: number[] = [];
   for (const op of openings) {
@@ -1422,8 +1499,9 @@ function emitWallSectionCap(
   }
 
   const bps = dedupeSorted(rawBps, sMin, sMax);
-  const ht = frame.halfThickness + 0.002;
-  const yCap = yCut + 0.003;
+  const ht = frame.halfThickness + (isZDominant ? 0.001 : 0.002);
+  // Offset +0.004m (+0.0055m for Z-dominant walls) above cut wall top so neither wall top nor crossing caps Z-fight!
+  const yCap = yCut + (isZDominant ? 0.0055 : 0.004);
   const capBucket = sectionCapBatcher.bucket('section_cap');
 
   for (let i = 0; i + 1 < bps.length; i++) {

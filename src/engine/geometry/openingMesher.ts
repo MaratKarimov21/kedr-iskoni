@@ -8,6 +8,7 @@ import type {
   OpeningSpec,
   RailingSpec,
   Vec3,
+  WallSpec,
 } from '@/contracts';
 import { ASSEMBLY_STAGES } from './assemblyShaderHook';
 import { MeshBatcher } from './geometryUtils';
@@ -19,6 +20,68 @@ import {
   type WallFrame,
 } from './wallMesher';
 
+export interface ExteriorDoorSconcePose {
+  readonly center: Vec3;
+  readonly axisT: Vec3;
+  readonly axisU: Vec3;
+  readonly axisN: Vec3;
+  readonly outSign: 1 | -1;
+}
+
+/**
+ * Computes a clean, collision-free facade mounting pose for a warm architectural
+ * porch-entry up-down wall sconce beside an exterior door.
+ */
+export function computeExteriorDoorSconcePose(
+  wall: WallSpec,
+  opening: OpeningSpec,
+  frame: WallFrame,
+  floorElevationY: number,
+): ExteriorDoorSconcePose | null {
+  if (wall.role !== 'exterior' || opening.kind !== 'door_exterior') {
+    return null;
+  }
+  const s0 = opening.offsetAlongWall;
+  const s1 = s0 + opening.width;
+  const outSign: 1 | -1 = frame.outSign === 0 ? 1 : frame.outSign;
+
+  const isFreeS = (sCandidate: number): boolean => {
+    if (sCandidate < 0.24 || sCandidate > frame.length - 0.24) {
+      return false;
+    }
+    for (const other of wall.openings) {
+      const o0 = other.offsetAlongWall - 0.2;
+      const o1 = other.offsetAlongWall + other.width + 0.2;
+      if (sCandidate > o0 && sCandidate < o1) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Prefer handle/right side of door, falling back to left side if constrained
+  const candidates = [s1 + 0.26, s0 - 0.26];
+  let chosenS: number | null = null;
+  for (const s of candidates) {
+    if (isFreeS(s)) {
+      chosenS = s;
+      break;
+    }
+  }
+  if (chosenS === null) {
+    return null;
+  }
+
+  const sconceY = floorElevationY + Math.min(1.92, opening.height - 0.16);
+  const sconceW = outSign * (frame.halfThickness + 0.056);
+  return {
+    center: wallPoint(frame, chosenS, sconceY, sconceW),
+    axisT: [frame.tx, 0, frame.tz],
+    axisU: [0, 1, 0],
+    axisN: [frame.nx, 0, frame.nz],
+    outSign,
+  };
+}
 export interface BuildOpeningsContext {
   readonly blueprint: HouseBlueprint;
   readonly config: HouseVisualConfig;
@@ -68,7 +131,17 @@ export function buildFloorOpeningsAndTrim(ctx: BuildOpeningsContext): void {
           emitWindowAssembly(targetBatcher, frame, profile, blueprint, config, order);
           break;
         case 'door_exterior':
-          emitExteriorDoorAssembly(targetBatcher, frame, profile, blueprint, config, order);
+          emitExteriorDoorAssembly(
+            targetBatcher,
+            wall,
+            frame,
+            profile,
+            floor.level,
+            floor.elevationY,
+            blueprint,
+            config,
+            order,
+          );
           break;
         case 'door_interior':
           emitInteriorDoorAssembly(targetBatcher, frame, profile, order);
@@ -213,12 +286,15 @@ function emitWindowAssembly(
   const outSign = frame.outSign === 0 ? 1 : frame.outSign;
 
   // 1. Perimeter frame following exact opening contour (handles rectangle, trapezoid, gable_triangle!)
+  // Distinct depths on horizontal/sloped vs vertical jambs (>= 4mm per face) eliminate corner Z-fighting!
   const n = contour.length;
   for (let i = 0; i < n; i++) {
     const a = contour[i]!;
     const b = contour[(i + 1) % n]!;
     const ds = b[0] - a[0];
     const dy = b[1] - a[1];
+    const isHorizontalOrSloped = Math.abs(ds) >= Math.abs(dy);
+    const edgeDepth = isHorizontalOrSloped ? frameD : Math.max(0.04, frameD - 0.008);
     // For CCW contour in (s, y), inward normal is (-dy, ds)
     addWallSegmentBar(
       batcher,
@@ -230,7 +306,7 @@ function emitWindowAssembly(
       b[1],
       0,
       frameW,
-      frameD,
+      edgeDepth,
       [-dy, ds],
       stage,
       buildOrder,
@@ -259,7 +335,8 @@ function emitWindowAssembly(
     });
 
     const glassBucket = batcher.bucket('glass');
-    const glassHalfT = 0.008;
+    // Distinct non-coplanar w depth: glass at ±0.006m (>= 4mm clear of mullions!)
+    const glassHalfT = 0.006;
     const nPos: Vec3 = [frame.nx, 0, frame.nz];
     const nNeg: Vec3 = [-frame.nx, 0, -frame.nz];
 
@@ -298,6 +375,7 @@ function emitWindowAssembly(
   }
 
   // 3. Muntin / Mullion bars (respecting sloped trapezoid & gable_triangle head profiles!)
+  // Strictly layered w depths: glass (±0.006) < H-muntins (±0.010..±0.030) < V-muntins (±0.014..±0.034) < transom < frame
   const mullionSpec = opening.mullions;
   const cols =
     mullionSpec !== undefined
@@ -309,7 +387,9 @@ function emitWindowAssembly(
           : 1;
   const rows = mullionSpec !== undefined ? mullionSpec.rows : 1;
   const barThickness = isPanoramic ? 0.046 : mullionSpec && (cols >= 3 || rows >= 3) ? 0.024 : 0.036;
-  const barDepth = isPanoramic ? frameD * 0.85 : 0.032;
+  const transomDepth = Math.max(0.036, frameD - 0.014);
+  const barDepthV = isPanoramic ? Math.min(transomDepth - 0.012, 0.068) : 0.03;
+  const barDepthH = Math.max(0.02, barDepthV - 0.008);
 
   const axisT: Vec3 = [frame.tx, 0, frame.tz];
   const axisU: Vec3 = [0, 1, 0];
@@ -330,7 +410,7 @@ function emitWindowAssembly(
         axisN,
         barThickness,
         barH,
-        barDepth,
+        barDepthV,
         stage,
         buildOrder + 0.05,
         anchor,
@@ -354,7 +434,7 @@ function emitWindowAssembly(
           axisN,
           spanLen,
           barThickness,
-          barDepth,
+          barDepthH,
           stage,
           buildOrder + 0.05,
           anchor,
@@ -377,7 +457,7 @@ function emitWindowAssembly(
           axisN,
           spanLen,
           0.052,
-          frameD * 0.9,
+          transomDepth,
           stage,
           buildOrder + 0.05,
           anchor,
@@ -398,14 +478,15 @@ function emitWindowAssembly(
         : 'trim';
 
   if (opening.sillHeight > 0.05) {
-    const extSillDepth = 0.065;
-    const extSillW = outSign * (frame.halfThickness + extSillDepth * 0.45);
+    const extDepthNominal = casingStyle === 'eared_dark' ? 0.046 : 0.024;
+    const extSillDepth = Math.max(0.076, extDepthNominal + 0.028);
+    const extSillW = outSign * (frame.halfThickness + extSillDepth * 0.5 - 0.004);
     batcher.bucket(sillRole).addOrientedBox(
-      wallPoint(frame, sMid, yBot + 0.012, extSillW),
+      wallPoint(frame, sMid, yBot + 0.013, extSillW),
       axisT,
       axisU,
       axisN,
-      width + 0.1,
+      width + 0.12,
       0.026,
       extSillDepth,
       stage,
@@ -413,10 +494,10 @@ function emitWindowAssembly(
       anchor,
     );
 
-    const intSillDepth = 0.05;
-    const intSillW = -outSign * (frame.halfThickness + intSillDepth * 0.35);
+    const intSillDepth = 0.056;
+    const intSillW = -outSign * (frame.halfThickness + intSillDepth * 0.5 - 0.004);
     batcher.bucket('window_frame').addOrientedBox(
-      wallPoint(frame, sMid, yBot + 0.015, intSillW),
+      wallPoint(frame, sMid, yBot + 0.014, intSillW),
       axisT,
       axisU,
       axisN,
@@ -465,8 +546,8 @@ function emitOpeningCasings(
 
   const isEared = casingStyle === 'eared_dark';
   const casingW = isEared ? 0.14 : casingStyle === 'minimal_modern' ? 0.055 : 0.085;
-  const extDepth = isEared ? 0.046 : 0.022;
-  const intDepth = 0.016;
+  const extDepth = isEared ? 0.044 : 0.024;
+  const intDepth = 0.018;
 
   const sides: readonly { readonly sign: 1 | -1; readonly depth: number; readonly role: HouseMaterialRole; readonly ears: boolean }[] = [
     { sign: outSign, depth: extDepth, role: casingRole, ears: isEared },
@@ -474,20 +555,25 @@ function emitOpeningCasings(
   ];
 
   for (const side of sides) {
-    const wPos = side.sign * (frame.halfThickness + side.depth * 0.45);
+    // Anchor jamb casing back face 4mm inside wall so it never Z-fights with the wall face
+    const jambDepth = side.depth + 0.004;
+    const wJamb = side.sign * (frame.halfThickness + (side.depth - 0.004) * 0.5);
+    // Head & apron casings project +6mm proud of jamb casings -> zero corner coplanar overlap & crisp shadow relief!
+    const headDepth = jambDepth + 0.006;
+    const wHead = side.sign * (frame.halfThickness + (side.depth + 0.006 - 0.004) * 0.5);
     const bucket = batcher.bucket(side.role);
 
-    // Left vertical jamb trim
+    // Left vertical jamb trim (stops cleanly at yBot when sill/apron present)
     const leftH = leftTopY - yBot;
     if (leftH > 0.05) {
       bucket.addOrientedBox(
-        wallPoint(frame, s0 - casingW * 0.42, yBot + leftH * 0.5, wPos),
+        wallPoint(frame, s0 - casingW * 0.42, yBot + leftH * 0.5, wJamb),
         axisT,
         axisU,
         axisN,
         casingW,
-        leftH + (includeBottomApron ? casingW * 0.8 : 0),
-        side.depth,
+        leftH,
+        jambDepth,
         stage,
         buildOrder,
         anchor,
@@ -498,20 +584,20 @@ function emitOpeningCasings(
     const rightH = rightTopY - yBot;
     if (rightH > 0.05) {
       bucket.addOrientedBox(
-        wallPoint(frame, s1 + casingW * 0.42, yBot + rightH * 0.5, wPos),
+        wallPoint(frame, s1 + casingW * 0.42, yBot + rightH * 0.5, wJamb),
         axisT,
         axisU,
         axisN,
         casingW,
-        rightH + (includeBottomApron ? casingW * 0.8 : 0),
-        side.depth,
+        rightH,
+        jambDepth,
         stage,
         buildOrder,
         anchor,
       );
     }
 
-    // Top head trim following exact top profile
+    // Top head trim following exact top profile (proud of jamb casings by +6mm)
     const earExt = side.ears ? 0.145 : 0;
     if (!isGableTriangle) {
       const ds = s1 - s0;
@@ -520,13 +606,13 @@ function emitOpeningCasings(
       if (isFlat) {
         const headW = width + casingW * 1.9 + earExt * 2;
         bucket.addOrientedBox(
-          wallPoint(frame, sMid, leftTopY + casingW * 0.45, wPos),
+          wallPoint(frame, sMid, leftTopY + casingW * 0.45, wHead),
           axisT,
           axisU,
           axisN,
           headW,
           casingW * (side.ears ? 1.15 : 1.0),
-          side.depth,
+          headDepth,
           stage,
           buildOrder,
           anchor,
@@ -534,13 +620,13 @@ function emitOpeningCasings(
         // Signature Begonia stepped crown cornice cap on top of eared header!
         if (side.ears) {
           bucket.addOrientedBox(
-            wallPoint(frame, sMid, leftTopY + casingW * 1.15, wPos + side.sign * 0.008),
+            wallPoint(frame, sMid, leftTopY + casingW * 1.15, wHead + side.sign * 0.008),
             axisT,
             axisU,
             axisN,
             headW + 0.04,
             0.032,
-            side.depth + 0.016,
+            headDepth + 0.016,
             stage,
             buildOrder,
             anchor,
@@ -560,9 +646,9 @@ function emitOpeningCasings(
           leftTopY - uy * ext,
           s1 + ux * ext,
           rightTopY + uy * ext,
-          wPos,
+          wHead,
           casingW,
-          side.depth,
+          headDepth,
           [-dy, ds],
           stage,
           buildOrder,
@@ -583,9 +669,9 @@ function emitOpeningCasings(
         leftTopY - (dyL / lenL) * ext,
         sMid,
         apexTopY,
-        wPos,
+        wHead,
         casingW,
-        side.depth,
+        headDepth,
         [-dyL, dsL],
         stage,
         buildOrder,
@@ -603,9 +689,9 @@ function emitOpeningCasings(
         apexTopY,
         s1 + (dsR / lenR) * ext,
         rightTopY + (dyR / lenR) * ext,
-        wPos,
+        wHead,
         casingW,
-        side.depth,
+        headDepth,
         [-dyR, dsR],
         stage,
         buildOrder,
@@ -613,18 +699,18 @@ function emitOpeningCasings(
       );
     }
 
-    // Bottom apron trim (with projecting lower ears for Begonia!)
+    // Bottom apron trim (with projecting lower ears for Begonia, proud of jambs by +6mm!)
     if (includeBottomApron) {
       const botEarExt = side.ears ? 0.088 : 0;
       const apronW = width + casingW * 1.85 + botEarExt * 2;
       bucket.addOrientedBox(
-        wallPoint(frame, sMid, yBot - casingW * 0.45, wPos),
+        wallPoint(frame, sMid, yBot - casingW * 0.45, wHead),
         axisT,
         axisU,
         axisN,
         apronW,
         casingW * 0.9,
-        side.depth,
+        headDepth,
         stage,
         buildOrder,
         anchor,
@@ -639,8 +725,11 @@ function emitOpeningCasings(
 
 function emitExteriorDoorAssembly(
   batcher: MeshBatcher,
+  wall: WallSpec,
   frame: WallFrame,
   profile: OpeningProfile,
+  floorLevel: FloorSpec['level'],
+  floorElevationY: number,
   blueprint: HouseBlueprint,
   config: HouseVisualConfig,
   buildOrder: number,
@@ -661,27 +750,28 @@ function emitExteriorDoorAssembly(
   const jambD = Math.min(frame.thickness * 0.85, 0.14);
   const frameBucket = batcher.bucket('window_frame');
 
-  // Door jambs & header
+  // Door jambs butt cleanly beneath header (zero corner overlap)
+  const jambH = Math.max(0.2, height - jambW);
   frameBucket.addOrientedBox(
-    wallPoint(frame, s0 + jambW * 0.5, yBot + height * 0.5, 0),
+    wallPoint(frame, s0 + jambW * 0.5, yBot + jambH * 0.5, 0),
     axisT,
     axisU,
     axisN,
     jambW,
-    height,
-    jambD,
+    jambH,
+    jambD - 0.008,
     stage,
     buildOrder,
     anchor,
   );
   frameBucket.addOrientedBox(
-    wallPoint(frame, s1 - jambW * 0.5, yBot + height * 0.5, 0),
+    wallPoint(frame, s1 - jambW * 0.5, yBot + jambH * 0.5, 0),
     axisT,
     axisU,
     axisN,
     jambW,
-    height,
-    jambD,
+    jambH,
+    jambD - 0.008,
     stage,
     buildOrder,
     anchor,
@@ -704,7 +794,7 @@ function emitExteriorDoorAssembly(
     axisT,
     axisU,
     axisN,
-    width,
+    width - jambW * 2 - 0.004,
     0.04,
     frame.thickness * 0.9,
     stage,
@@ -714,13 +804,13 @@ function emitExteriorDoorAssembly(
 
   // Door leaf (solid lower panel + glazed upper lite when hasGlazing !== false)
   const leafW = Math.max(0.4, width - jambW * 2 - 0.01);
-  const leafH = Math.max(1.2, height - jambW - 0.04);
+  const leafH = Math.max(1.2, height - jambW - 0.044);
   const leafThick = 0.056;
   const hasGlass = opening.hasGlazing !== false;
 
   if (!hasGlass) {
     frameBucket.addOrientedBox(
-      wallPoint(frame, sMid, yBot + 0.04 + leafH * 0.5, 0),
+      wallPoint(frame, sMid, yBot + 0.042 + leafH * 0.5, 0),
       axisT,
       axisU,
       axisN,
@@ -735,14 +825,14 @@ function emitExteriorDoorAssembly(
     const lowerSolidH = leafH * 0.44;
     const stileW = 0.11;
     const topRailH = 0.12;
-    const glassBotY = yBot + 0.04 + lowerSolidH;
-    const glassTopY = yBot + 0.04 + leafH - topRailH;
+    const glassBotY = yBot + 0.042 + lowerSolidH;
+    const glassTopY = yBot + 0.042 + leafH - topRailH;
     const glassH = Math.max(0.2, glassTopY - glassBotY);
     const glassW = Math.max(0.2, leafW - stileW * 2);
 
     // Lower solid door panel
     frameBucket.addOrientedBox(
-      wallPoint(frame, sMid, yBot + 0.04 + lowerSolidH * 0.5, 0),
+      wallPoint(frame, sMid, yBot + 0.042 + lowerSolidH * 0.5, 0),
       axisT,
       axisU,
       axisN,
@@ -774,7 +864,7 @@ function emitExteriorDoorAssembly(
       axisN,
       stileW,
       glassH,
-      leafThick,
+      leafThick - 0.004,
       stage,
       buildOrder + 0.04,
       anchor,
@@ -786,13 +876,13 @@ function emitExteriorDoorAssembly(
       axisN,
       stileW,
       glassH,
-      leafThick,
+      leafThick - 0.004,
       stage,
       buildOrder + 0.04,
       anchor,
     );
 
-    // Glazed door window pane + cross muntin
+    // Glazed door window pane (±0.006m) + cross muntin (±0.012m) + astragal (±0.034m) — all >= 6mm distinct!
     batcher.bucket('glass').addOrientedBox(
       wallPoint(frame, sMid, glassBotY + glassH * 0.5, 0),
       axisT,
@@ -800,7 +890,7 @@ function emitExteriorDoorAssembly(
       axisN,
       glassW,
       glassH,
-      0.014,
+      0.012,
       stage,
       buildOrder + 0.05,
       anchor,
@@ -812,7 +902,7 @@ function emitExteriorDoorAssembly(
       axisN,
       glassW,
       0.022,
-      0.026,
+      0.024,
       stage,
       buildOrder + 0.05,
       anchor,
@@ -820,13 +910,13 @@ function emitExteriorDoorAssembly(
     if (width >= 1.2) {
       // Double terrace/french door center astragal stile
       frameBucket.addOrientedBox(
-        wallPoint(frame, sMid, yBot + 0.04 + leafH * 0.5, 0),
+        wallPoint(frame, sMid, yBot + 0.042 + leafH * 0.5, 0),
         axisT,
         axisU,
         axisN,
         0.075,
         leafH,
-        leafThick + 0.008,
+        leafThick + 0.012,
         stage,
         buildOrder + 0.05,
         anchor,
@@ -879,6 +969,44 @@ function emitExteriorDoorAssembly(
     buildOrder + 0.08,
     anchor,
   );
+
+  // Architectural up-down porch entry sconce housing beside Floor 1 exterior doors (zero GPU PointLight cost!)
+  if (floorLevel === 1) {
+    const sconce = computeExteriorDoorSconcePose(wall, opening, frame, floorElevationY);
+    if (sconce) {
+      const sconceAnchor: Vec3 = [sconce.center[0], sconce.center[1] - 0.12, sconce.center[2]];
+      // Wall mounting backplate
+      batcher.bucket('white_accent').addOrientedBox(
+        [
+          sconce.center[0] - sconce.axisN[0] * sconce.outSign * 0.044,
+          sconce.center[1],
+          sconce.center[2] - sconce.axisN[2] * sconce.outSign * 0.044,
+        ],
+        sconce.axisT,
+        sconce.axisU,
+        sconce.axisN,
+        0.1,
+        0.24,
+        0.018,
+        stage,
+        buildOrder + 0.09,
+        sconceAnchor,
+      );
+      // Matte dark architectural up-down sconce body
+      metalBucket.addOrientedBox(
+        sconce.center,
+        sconce.axisT,
+        sconce.axisU,
+        sconce.axisN,
+        0.086,
+        0.2,
+        0.082,
+        stage,
+        buildOrder + 0.09,
+        sconceAnchor,
+      );
+    }
+  }
 }
 
 function emitInteriorDoorAssembly(
@@ -902,27 +1030,28 @@ function emitInteriorDoorAssembly(
   const jambD = frame.thickness + 0.018;
   const woodBucket = batcher.bucket('furniture_wood');
 
-  // Interior door frame lining
+  // Interior door frame lining (vertical jambs butt cleanly under header with zero overlap)
+  const jambH = Math.max(0.2, height - jambW);
   woodBucket.addOrientedBox(
-    wallPoint(frame, s0 + jambW * 0.5, yBot + height * 0.5, 0),
+    wallPoint(frame, s0 + jambW * 0.5, yBot + jambH * 0.5, 0),
     axisT,
     axisU,
     axisN,
     jambW,
-    height,
-    jambD,
+    jambH,
+    jambD - 0.008,
     stage,
     buildOrder,
     anchor,
   );
   woodBucket.addOrientedBox(
-    wallPoint(frame, s1 - jambW * 0.5, yBot + height * 0.5, 0),
+    wallPoint(frame, s1 - jambW * 0.5, yBot + jambH * 0.5, 0),
     axisT,
     axisU,
     axisN,
     jambW,
-    height,
-    jambD,
+    jambH,
+    jambD - 0.008,
     stage,
     buildOrder,
     anchor,
@@ -1020,27 +1149,28 @@ function emitArchAssembly(
   const trimW = 0.05;
   const trimD = frame.thickness + 0.024;
   const bucket = batcher.bucket('interior_wall');
+  const jambH = Math.max(0.2, height - trimW);
 
   bucket.addOrientedBox(
-    wallPoint(frame, s0 + trimW * 0.5, yBot + height * 0.5, 0),
+    wallPoint(frame, s0 + trimW * 0.5, yBot + jambH * 0.5, 0),
     axisT,
     axisU,
     axisN,
     trimW,
-    height,
-    trimD,
+    jambH,
+    trimD - 0.008,
     stage,
     buildOrder,
     anchor,
   );
   bucket.addOrientedBox(
-    wallPoint(frame, s1 - trimW * 0.5, yBot + height * 0.5, 0),
+    wallPoint(frame, s1 - trimW * 0.5, yBot + jambH * 0.5, 0),
     axisT,
     axisU,
     axisN,
     trimW,
-    height,
-    trimD,
+    jambH,
+    trimD - 0.008,
     stage,
     buildOrder,
     anchor,

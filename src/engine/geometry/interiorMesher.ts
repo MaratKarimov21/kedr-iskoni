@@ -5,6 +5,7 @@ import type {
   FurnitureKind,
   FurnitureSlotSpec,
   HouseMaterialRole,
+  HouseVisualConfig,
   RoomSpec,
   StairSpec,
   Vec2,
@@ -13,9 +14,13 @@ import type {
 import { ASSEMBLY_STAGES } from './assemblyShaderHook';
 import {
   MeshBatcher,
+  offsetPolygonXZ,
   polygonCentroid,
+  polygonSignedAreaUV,
   triangulatePolygonXZ,
 } from './geometryUtils';
+import { computeExteriorDoorSconcePose } from './openingMesher';
+import { computeWallFrame } from './wallMesher';
 
 const FLOOR_MATERIAL_TO_ROLE: Readonly<Record<FloorMaterialId, HouseMaterialRole>> = {
   oak_parquet: 'floor_oak',
@@ -36,7 +41,7 @@ export function buildFloorInterior(
   // 1. Structural floor slab with `voidCutouts` punched via THREE.ShapeUtils holes
   emitStructuralSlab(batcher, floor);
 
-  // 2. Room finished floor surfaces (`+0.012m` above slab)
+  // 2. Room finished floor surfaces (`+0.006m` above slab, interior rooms only — exterior decks rendered by foundationMesher)
   const roomStage =
     floor.level === 1 ? ASSEMBLY_STAGES.FLOOR1_INTERIOR : ASSEMBLY_STAGES.FLOOR2_AND_GABLES;
   const roomCount = Math.max(1, floor.rooms.length);
@@ -53,13 +58,14 @@ export function buildFloorInterior(
     );
 
     // 3. Architectural maquette silhouettes for every furniture slot in the room
+    const furnBaseY = room.isExterior ? floor.elevationY : floor.elevationY + 0.008;
     const furnCount = Math.max(1, room.furniture.length);
     room.furniture.forEach((slot, furnIdx) => {
       const order =
         floor.level === 1
           ? 0.52 + ((roomIdx + furnIdx / furnCount) / roomCount) * 0.44
           : 0.68 + ((roomIdx + furnIdx / furnCount) / roomCount) * 0.28;
-      emitFurnitureSilhouette(batcher, slot, floor.elevationY + 0.014, roomStage, order);
+      emitFurnitureSilhouette(batcher, slot, furnBaseY, roomStage, order);
     });
   });
 
@@ -73,7 +79,13 @@ export function buildFloorInterior(
 
 function emitStructuralSlab(batcher: MeshBatcher, floor: FloorSpec): void {
   const holes = floor.voidCutouts ?? [];
-  const tri = triangulatePolygonXZ(floor.slabPolygon, holes);
+  // Inset outer slab rim by -12mm so slab perimeter never Z-fights with flush exterior timber walls
+  const insetOuter = offsetPolygonXZ(floor.slabPolygon, -0.012);
+  const outerPoly =
+    insetOuter.length >= 3 && Math.abs(polygonSignedAreaUV(insetOuter)) > 0.25
+      ? insetOuter
+      : floor.slabPolygon;
+  const tri = triangulatePolygonXZ(outerPoly, holes);
   if (tri.triangles.length === 0) {
     return;
   }
@@ -163,15 +175,21 @@ function emitRoomFloorSurface(
   stage: number,
   buildOrder: number,
 ): void {
-  // Never cover a double-height `second_light` void with a floor polygon
-  if (room.kind === 'second_light' || room.polygon.length < 3) {
+  // Never cover a double-height `second_light` void or exterior deck/porch (`foundationMesher` renders slatted larch decks!)
+  if (room.kind === 'second_light' || room.isExterior === true || room.polygon.length < 3) {
     return;
   }
 
   const role = FLOOR_MATERIAL_TO_ROLE[room.floorMaterial];
-  const yFloor = floorElevationY + (room.isExterior ? 0.008 : 0.012);
+  // Inset interior finished floor -0.02m from wall centerlines & sit +0.006m above slab top (zero Z-fighting!)
+  const insetPoly = offsetPolygonXZ(room.polygon, -0.02);
+  const effectivePoly =
+    insetPoly.length >= 3 && Math.abs(polygonSignedAreaUV(insetPoly)) > 0.04
+      ? insetPoly
+      : room.polygon;
+  const yFloor = floorElevationY + 0.006;
   batcher.bucket(role).addHorizontalPolygon(
-    room.polygon,
+    effectivePoly,
     [],
     yFloor,
     true,
@@ -723,38 +741,48 @@ const ROOM_LIGHT_PRIORITY: Readonly<Record<RoomSpec['kind'], number>> = {
 };
 
 /**
- * Populates `interiorLights` with warm `2700K` (`#FFB469`) non-shadow `THREE.PointLight`s
- * (capped per floor for 60 FPS WebGL shader efficiency) plus warm emissive ceiling light
- * fixtures placed at every interior room centroid.
+ * Populates `interiorLights` with at most ONE central warm `2700K` (`#FFB469`) non-shadow
+ * `THREE.PointLight` per house (for 60 FPS WebGL PBR efficiency across multi-house streets),
+ * warm emissive ceiling light fixtures in every interior room, and warm emissive porch-entry
+ * up-down sconce diffusers beside exterior doors.
  */
 export function buildInteriorLights(
   interiorLightsGroup: THREE.Group,
   floors: readonly FloorSpec[],
+  config: HouseVisualConfig,
   fixtureMaterial: THREE.Material,
   ownedGeometries: THREE.BufferGeometry[],
 ): void {
-  const fixtureBucket = new MeshBatcher();
-  let totalLightsPlaced = 0;
-  const MAX_LIGHTS_PER_HOUSE = 5;
-  const MAX_LIGHTS_PER_FLOOR = 3;
+  const ceilingBucket = new MeshBatcher();
+  const sconceGlowBucket = new MeshBatcher();
+
+  let bestCandidate: {
+    readonly floor: FloorSpec;
+    readonly room: RoomSpec;
+    readonly score: number;
+    readonly centroid: Vec2;
+  } | null = null;
+  let hasSecondLight = false;
 
   for (const floor of floors) {
+    if (floor.rooms.some((r) => r.kind === 'second_light')) {
+      hasSecondLight = true;
+    }
+
     const interiorRooms = floor.rooms.filter(
       (r) => !r.isExterior && r.kind !== 'second_light' && r.polygon.length >= 3,
     );
-    if (interiorRooms.length === 0) {
-      continue;
-    }
 
     const ceilingY = floor.elevationY + floor.wallHeight - 0.05;
     const fixtureStage =
       floor.level === 1 ? ASSEMBLY_STAGES.FLOOR1_INTERIOR : ASSEMBLY_STAGES.FLOOR2_AND_GABLES;
 
     // Subtle glowing ceiling lamp disc in every interior room (single merged draw call!)
-    interiorRooms.forEach((room, idx) => {
+    for (let idx = 0; idx < interiorRooms.length; idx++) {
+      const room = interiorRooms[idx]!;
       const centroid =
         room.polygon.length >= 3 ? polygonCentroid(room.polygon) : room.labelPosition;
-      fixtureBucket.bucket('white_accent').addCylinder(
+      ceilingBucket.bucket('white_accent').addCylinder(
         centroid[0],
         ceilingY - 0.035,
         ceilingY,
@@ -766,51 +794,86 @@ export function buildInteriorLights(
         0.85 + (idx / Math.max(1, interiorRooms.length)) * 0.1,
         [centroid[0], ceilingY, centroid[1]],
       );
-    });
 
-    // Select up to MAX_LIGHTS_PER_FLOOR well-spaced rooms by functional priority & area
-    const sorted = [...interiorRooms].sort((a, b) => {
-      const pa = ROOM_LIGHT_PRIORITY[a.kind] * 10 + a.declaredAreaM2;
-      const pb = ROOM_LIGHT_PRIORITY[b.kind] * 10 + b.declaredAreaM2;
-      return pb - pa;
-    });
-
-    const placedPositions: Vec2[] = [];
-    let floorLights = 0;
-
-    for (const room of sorted) {
-      if (floorLights >= MAX_LIGHTS_PER_FLOOR || totalLightsPlaced >= MAX_LIGHTS_PER_HOUSE) {
-        break;
+      // Prefer main Floor 1 living / kitchen_living / atrium centroid for the single house PointLight
+      const floorBias = floor.level === 1 ? 25 : 0;
+      const score = floorBias + ROOM_LIGHT_PRIORITY[room.kind] * 10 + room.declaredAreaM2;
+      if (!bestCandidate || score > bestCandidate.score) {
+        bestCandidate = { floor, room, score, centroid };
       }
-      const centroid =
-        room.polygon.length >= 3 ? polygonCentroid(room.polygon) : room.labelPosition;
+    }
 
-      const tooClose = placedPositions.some(
-        (p) => Math.hypot(p[0] - centroid[0], p[1] - centroid[1]) < 2.6,
-      );
-      if (tooClose && floorLights > 0) {
-        continue;
+    // Warm emissive up-down architectural porch-entry sconce light slits beside Floor 1 exterior doors
+    if (floor.level === 1) {
+      for (const wall of floor.walls) {
+        if (wall.role !== 'exterior' || wall.openings.length === 0) {
+          continue;
+        }
+        const frame = computeWallFrame(wall, floor, config);
+        if (!frame) {
+          continue;
+        }
+        for (const opening of wall.openings) {
+          if (opening.kind !== 'door_exterior') {
+            continue;
+          }
+          const sconce = computeExteriorDoorSconcePose(wall, opening, frame, floor.elevationY);
+          if (!sconce) {
+            continue;
+          }
+          const anc: Vec3 = [sconce.center[0], sconce.center[1] - 0.12, sconce.center[2]];
+          // Upper & lower glowing warm architectural lenses flanking the dark sconce body
+          sconceGlowBucket.bucket('white_accent').addOrientedBox(
+            [sconce.center[0], sconce.center[1] + 0.104, sconce.center[2]],
+            sconce.axisT,
+            sconce.axisU,
+            sconce.axisN,
+            0.072,
+            0.016,
+            0.068,
+            ASSEMBLY_STAGES.OPENINGS_AND_RAILINGS,
+            0.92,
+            anc,
+          );
+          sconceGlowBucket.bucket('white_accent').addOrientedBox(
+            [sconce.center[0], sconce.center[1] - 0.104, sconce.center[2]],
+            sconce.axisT,
+            sconce.axisU,
+            sconce.axisN,
+            0.072,
+            0.016,
+            0.068,
+            ASSEMBLY_STAGES.OPENINGS_AND_RAILINGS,
+            0.92,
+            anc,
+          );
+        }
       }
-
-      const intensity = room.declaredAreaM2 >= 18 ? 3.2 : 2.4;
-      const light = new THREE.PointLight(0xffb469, intensity, 8.5, 1.6);
-      light.name = `interior_light_f${floor.level}_${room.id}`;
-      light.position.set(centroid[0], floor.elevationY + Math.min(2.15, floor.wallHeight * 0.78), centroid[1]);
-      light.castShadow = false;
-      light.userData = {
-        baseIntensity: intensity,
-        roomId: room.id,
-        floorLevel: floor.level,
-      };
-
-      interiorLightsGroup.add(light);
-      placedPositions.push(centroid);
-      floorLights++;
-      totalLightsPlaced++;
     }
   }
 
-  const fixtureGeo = fixtureBucket.bucket('white_accent').toBufferGeometry();
+  // Emit AT MOST 1 central warm non-shadow PointLight per house (0xffb469, distance 9.5, decay 1.8)
+  if (bestCandidate) {
+    const { floor, room, centroid } = bestCandidate;
+    const intensity = 3.6;
+    const lightY =
+      hasSecondLight && floor.level === 1
+        ? floor.elevationY + floor.wallHeight * 0.9
+        : floor.elevationY + Math.min(2.25, floor.wallHeight * 0.82);
+
+    const light = new THREE.PointLight(0xffb469, intensity, 9.5, 1.8);
+    light.name = `interior_light_f${floor.level}_${room.id}`;
+    light.position.set(centroid[0], lightY, centroid[1]);
+    light.castShadow = false;
+    light.userData = {
+      baseIntensity: intensity,
+      roomId: room.id,
+      floorLevel: floor.level,
+    };
+    interiorLightsGroup.add(light);
+  }
+
+  const fixtureGeo = ceilingBucket.bucket('white_accent').toBufferGeometry();
   if (fixtureGeo) {
     ownedGeometries.push(fixtureGeo);
     const fixtureMesh = new THREE.Mesh(fixtureGeo, fixtureMaterial);
@@ -818,5 +881,15 @@ export function buildInteriorLights(
     fixtureMesh.castShadow = false;
     fixtureMesh.receiveShadow = false;
     interiorLightsGroup.add(fixtureMesh);
+  }
+
+  const sconceGlowGeo = sconceGlowBucket.bucket('white_accent').toBufferGeometry();
+  if (sconceGlowGeo) {
+    ownedGeometries.push(sconceGlowGeo);
+    const sconceGlowMesh = new THREE.Mesh(sconceGlowGeo, fixtureMaterial);
+    sconceGlowMesh.name = 'exterior_entry_sconces';
+    sconceGlowMesh.castShadow = false;
+    sconceGlowMesh.receiveShadow = false;
+    interiorLightsGroup.add(sconceGlowMesh);
   }
 }

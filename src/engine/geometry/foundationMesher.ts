@@ -9,6 +9,7 @@ import type {
 import { ASSEMBLY_STAGES } from './assemblyShaderHook';
 import {
   cleanPolygonRing,
+  clipLineToPolygonXZ,
   ensurePolygonCCW,
   MeshBatcher,
   offsetPolygonXZ,
@@ -58,14 +59,26 @@ function emitMainFoundation(
   const centroid = polygonCentroid(mainPoly);
   const anchor: Vec3 = [centroid[0], 0, centroid[1]];
   const stoneBucket = batcher.bucket('plinth_stone');
+  // Stop main foundation top 8mm below Floor 1 slab top (`heightAboveGround`) to eliminate coplanar Z-fighting
+  const plinthTopY = Math.max(0.12, heightAboveGround - 0.008);
 
   if (foundationType === 'pile_grillage') {
-    // Visible perimeter screw piles + steel mounting heads + recessed decorative socle skirt
-    emitPerimeterPiles(batcher, mainPoly, -0.18, Math.min(0.16, heightAboveGround * 0.4), 2.15, 0.08, stage, 0.08);
+    // Perimeter screw piles + steel mounting heads + continuous stone-clad socle skirt down to ground (-0.12m)
+    const pileRing = offsetPolygonXZ(mainPoly, 0.005);
+    emitPerimeterPiles(
+      batcher,
+      pileRing,
+      -0.18,
+      Math.min(0.18, plinthTopY * 0.42),
+      2.15,
+      0.075,
+      stage,
+      0.08,
+    );
 
-    const skirtPoly = offsetPolygonXZ(mainPoly, -0.025);
-    const skirtBottom = Math.min(0.08, heightAboveGround * 0.2);
-    const skirtTop = Math.max(skirtBottom + 0.08, heightAboveGround - 0.05);
+    const skirtPoly = offsetPolygonXZ(mainPoly, -0.02);
+    const skirtBottom = -0.12;
+    const skirtTop = Math.max(0.06, plinthTopY - 0.042);
     stoneBucket.addExtrudedPolygon(
       skirtPoly,
       [],
@@ -79,12 +92,12 @@ function emitMainFoundation(
     );
 
     // Crisp plinth drip cap & grillage beam top
-    const capPoly = offsetPolygonXZ(mainPoly, 0.02);
+    const capPoly = offsetPolygonXZ(mainPoly, 0.025);
     batcher.bucket('gutter_metal').addExtrudedPolygon(
       capPoly,
       [],
       skirtTop,
-      heightAboveGround,
+      plinthTopY,
       stage,
       0.48,
       undefined,
@@ -98,7 +111,7 @@ function emitMainFoundation(
     // Wide architectural monolithic concrete slab with crisp stepped upper reveal
     const lowerSlab = offsetPolygonXZ(mainPoly, 0.12);
     const upperSlab = offsetPolygonXZ(mainPoly, 0.045);
-    const splitY = Math.max(0.08, heightAboveGround - 0.06);
+    const splitY = Math.max(0.08, plinthTopY - 0.055);
 
     stoneBucket.addExtrudedPolygon(
       lowerSlab,
@@ -115,7 +128,7 @@ function emitMainFoundation(
       upperSlab,
       [],
       splitY,
-      heightAboveGround,
+      plinthTopY,
       stage,
       0.42,
       stoneBucket,
@@ -131,7 +144,7 @@ function emitMainFoundation(
     stripPoly,
     [],
     -0.18,
-    heightAboveGround - 0.035,
+    plinthTopY - 0.035,
     stage,
     0.25,
     stoneBucket,
@@ -142,8 +155,8 @@ function emitMainFoundation(
   batcher.bucket('gutter_metal').addExtrudedPolygon(
     flashingPoly,
     [],
-    heightAboveGround - 0.035,
-    heightAboveGround,
+    plinthTopY - 0.035,
+    plinthTopY,
     stage,
     0.46,
     undefined,
@@ -216,32 +229,34 @@ function emitTerraceFoundationAndDeck(
     return;
   }
 
-  const deckTopY = Math.max(0.12, terrace.deckElevationY);
-  const deckThickness = 0.048;
-  const deckBotY = deckTopY - deckThickness;
+  // Keep terrace top cleanly separated (-2mm) from main building floor slab if they meet at a threshold
+  const deckTopY = Math.max(0.12, terrace.deckElevationY - 0.002);
+  const boardThickness = 0.036;
+  const deckBotY = deckTopY - boardThickness;
+  const rimBotY = Math.max(0.04, deckBotY - 0.056);
   const centroid = polygonCentroid(poly);
-  const baseAnchor: Vec3 = [centroid[0], 0, centroid[1]];
+  const baseAnchor: Vec3 = [centroid[0], -0.12, centroid[1]];
 
-  // Stage 0: visible screw piles under terrace + timber/stone rim joist skirt
-  const pilePoly = offsetPolygonXZ(poly, -0.14);
-  const effectivePilePoly = pilePoly.length >= 3 ? pilePoly : poly;
-  const rimBotY = Math.max(0.06, deckBotY - 0.18);
-
-  emitPerimeterPiles(
-    batcher,
-    effectivePilePoly,
-    -0.15,
-    rimBotY + 0.03,
-    2.0,
-    0.068,
+  // Stage 0: Continuous recessed dark stone plinth socle (`каменный цоколь`) embedded down to Y = -0.12m
+  const soclePoly = offsetPolygonXZ(poly, -0.042);
+  const effectiveSoclePoly = soclePoly.length >= 3 ? soclePoly : poly;
+  const stoneBucket = batcher.bucket('plinth_stone');
+  stoneBucket.addExtrudedPolygon(
+    effectiveSoclePoly,
+    [],
+    -0.12,
+    rimBotY,
     ASSEMBLY_STAGES.FOUNDATION,
     substructureOrder,
+    stoneBucket,
+    stoneBucket,
+    baseAnchor,
   );
 
-  // Perimeter rim joist beam supporting the larch deck
-  const rimPoly = offsetPolygonXZ(poly, -0.025);
+  // Dark recessed rim joist & shadow backing directly beneath slatted larch boards (reuses gutter_metal bucket!)
+  const rimPoly = offsetPolygonXZ(poly, -0.015);
   const effectiveRimPoly = rimPoly.length >= 3 ? rimPoly : poly;
-  batcher.bucket('soffit_wood').addExtrudedPolygon(
+  batcher.bucket('gutter_metal').addExtrudedPolygon(
     effectiveRimPoly,
     [],
     rimBotY,
@@ -253,19 +268,100 @@ function emitTerraceFoundationAndDeck(
     baseAnchor,
   );
 
-  // Stage 1: Larch decking surface (`floor_deck`)
-  const deckAnchor: Vec3 = [centroid[0], deckBotY, centroid[1]];
-  batcher.bucket('floor_deck').addExtrudedPolygon(
+  // Stage 1: Individual slatted larch deck boards (`floor_deck`) with crisp 6mm shadow gaps
+  emitSlattedLarchDeckBoards(
+    batcher,
     poly,
-    [],
     deckBotY,
     deckTopY,
     ASSEMBLY_STAGES.FLOOR1_SLAB,
     deckOrder,
-    undefined,
-    undefined,
-    deckAnchor,
+    [centroid[0], deckBotY, centroid[1]],
   );
+}
+
+/**
+ * Emits individual slatted larch deck boards (144mm wide + 6mm shadow gap) clipped cleanly
+ * against an arbitrary convex or concave XZ terrace polygon (e.g. Acacia's L-terrace).
+ */
+function emitSlattedLarchDeckBoards(
+  batcher: MeshBatcher,
+  poly: readonly Vec2[],
+  yBot: number,
+  yTop: number,
+  stage: number,
+  buildOrder: number,
+  anchor: Vec3,
+): void {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of poly) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+  if (spanX < 0.08 || spanZ < 0.08) {
+    return;
+  }
+
+  const boardW = 0.144;
+  const gapW = 0.006;
+  const pitch = boardW + gapW;
+  const halfBoard = boardW * 0.5;
+  const boardH = Math.max(0.01, yTop - yBot);
+  const yCenter = (yBot + yTop) * 0.5;
+  const deckBucket = batcher.bucket('floor_deck');
+
+  // Run deck boards parallel to the longer dimension of the porch/terrace
+  const runAlongX = spanX >= spanZ;
+  const perpMin = runAlongX ? minZ : minX;
+  const perpMax = runAlongX ? maxZ : maxX;
+  const dir: Vec2 = runAlongX ? [1, 0] : [0, 1];
+
+  let emittedAny = false;
+  for (let u = perpMin + halfBoard + 0.004; u < perpMax - 0.01; u += pitch) {
+    const u0 = Math.max(perpMin + 0.002, u - halfBoard);
+    const u1 = Math.min(perpMax - 0.002, u + halfBoard);
+    const actualW = u1 - u0;
+    if (actualW < 0.025) {
+      continue;
+    }
+    const uMid = (u0 + u1) * 0.5;
+
+    const originA: Vec2 = runAlongX ? [0, u0 + 0.002] : [u0 + 0.002, 0];
+    const originB: Vec2 = runAlongX ? [0, u1 - 0.002] : [u1 - 0.002, 0];
+    const intA = clipLineToPolygonXZ(originA, dir, poly);
+    const intB = clipLineToPolygonXZ(originB, dir, poly);
+
+    // Intersect clipped intervals of both board edges so boards stay strictly inside concave polygons
+    for (const [a0, a1] of intA) {
+      for (const [b0, b1] of intB) {
+        const s0 = Math.max(a0, b0) + 0.004;
+        const s1 = Math.min(a1, b1) - 0.004;
+        const len = s1 - s0;
+        if (len < 0.08) {
+          continue;
+        }
+        const sMid = (s0 + s1) * 0.5;
+        if (runAlongX) {
+          deckBucket.addBox([sMid, yCenter, uMid], len, boardH, actualW, stage, buildOrder, 0, anchor);
+        } else {
+          deckBucket.addBox([uMid, yCenter, sMid], actualW, boardH, len, stage, buildOrder, 0, anchor);
+        }
+        emittedAny = true;
+      }
+    }
+  }
+
+  if (!emittedAny) {
+    deckBucket.addExtrudedPolygon(poly, [], yBot, yTop, stage, buildOrder, undefined, undefined, anchor);
+  }
 }
 
 function emitEntrySteps(
@@ -275,7 +371,7 @@ function emitEntrySteps(
   buildOrder: number,
 ): void {
   const stage = ASSEMBLY_STAGES.FOUNDATION;
-  const topY = Math.max(0.12, step.topElevationY ?? defaultTopY);
+  const topY = Math.max(0.12, (step.topElevationY ?? defaultTopY) - 0.002);
   const count = Math.max(1, Math.round(step.stepsCount));
   const width = Math.max(0.6, step.width);
   const depth = Math.max(0.3, step.depth);
@@ -294,61 +390,71 @@ function emitEntrySteps(
     ly,
     oz + axisX[2] * lx + axisZ[2] * lz,
   ];
-  const anchor: Vec3 = [ox, 0, oz];
+  const anchor: Vec3 = [ox, -0.12, oz];
 
+  const yEmbedBottom = -0.12;
   const riserH = topY / count;
   const treadD = depth / count;
-  const treadThick = 0.04;
+  const treadThick = 0.038;
   const stoneBucket = batcher.bucket('plinth_stone');
   const deckBucket = batcher.bucket('floor_deck');
 
   for (let i = 0; i < count; i++) {
     // Step 0 is highest (nearest porch at z=0..treadD), step count-1 is lowest (nearest ground)
     const stepTopY = topY - i * riserH;
-    const baseH = Math.max(0.02, stepTopY - treadThick);
+    const riserTopY = Math.max(yEmbedBottom + 0.06, stepTopY - treadThick);
+    const riserTotalH = riserTopY - yEmbedBottom;
     const zCenter = (i + 0.5) * treadD;
 
-    // Solid stone/concrete step riser block
+    // Solid stone/concrete step riser block embedded cleanly down to Y = -0.12m (with 2mm separation between steps)
     stoneBucket.addOrientedBox(
-      pt(0, baseH * 0.5, zCenter),
+      pt(0, yEmbedBottom + riserTotalH * 0.5, zCenter),
       axisX,
       axisY,
       axisZ,
       width - 0.04,
-      baseH,
-      treadD,
+      riserTotalH,
+      Math.max(0.04, treadD - 0.002),
       stage,
       buildOrder,
       anchor,
     );
 
-    // Overhanging larch tread board with 2.2cm front nosing
+    // Overhanging larch tread board with 2.0cm front nosing
     deckBucket.addOrientedBox(
-      pt(0, stepTopY - treadThick * 0.5, zCenter + 0.011),
+      pt(0, stepTopY - treadThick * 0.5, zCenter + 0.01),
       axisX,
       axisY,
       axisZ,
       width + 0.02,
       treadThick,
-      treadD + 0.022,
+      treadD + 0.02,
       stage,
       buildOrder + 0.02,
       anchor,
     );
   }
 
-  // Twin architectural side cheek stringers framing the entry steps
-  const cheekW = 0.075;
+  // Solid architectural stone side cheek stringer walls running all the way down to Y = -0.12m
+  const cheekW = 0.085;
   for (const side of [-1, 1] as const) {
-    const lx = side * (width * 0.5 + cheekW * 0.45);
-    stoneBucket.addBeam(
-      pt(lx, topY - 0.04, 0.02),
-      pt(lx, riserH * 0.45, depth),
-      cheekW,
-      0.16,
-      stage,
-      buildOrder + 0.01,
-      anchor,
-    );
+    const lx = side * (width * 0.5 + cheekW * 0.48);
+    for (let i = 0; i < count; i++) {
+      const stepTopY = topY - i * riserH + 0.025;
+      const wallH = Math.max(0.1, stepTopY - yEmbedBottom);
+      const zCenter = (i + 0.5) * treadD;
+      stoneBucket.addOrientedBox(
+        pt(lx, yEmbedBottom + wallH * 0.5, zCenter),
+        axisX,
+        axisY,
+        axisZ,
+        cheekW,
+        wallH,
+        treadD + 0.004,
+        stage,
+        buildOrder + 0.01,
+        anchor,
+      );
+    }
   }
 }
