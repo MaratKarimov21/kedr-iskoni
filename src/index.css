@@ -1,0 +1,332 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   Кедр × Искони — Editorial Siberian / Nordic Architectural Luxury
+   Дизайн-токены из docs/CREATIVE_DIRECTION.md
+   ========================================================================== */
+
+@theme {
+  /* Палитра «Синий час» / «Таёжные сумерки» */
+  --color-taiga-twilight: #0b1014;
+  --color-smoked-bark: #171c21;
+  --color-cedar-amber: #d98a3c;
+  --color-cedar-amber-bright: #eda958;
+  --color-timber-cream: #f2ece1;
+  --color-frost-mist: #9aa5ae;
+  --color-siberian-lichen: #526b56;
+
+  /* Семантические алиасы */
+  --color-canvas: #0b1014;
+  --color-surface: #171c21;
+  --color-accent: #d98a3c;
+  --color-accent-bright: #eda958;
+  --color-ink: #f2ece1;
+  --color-muted: #9aa5ae;
+  --color-success: #526b56;
+
+  /* Типографика */
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Golos Text", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Радиусы и тени архитектурных панелей */
+  --radius-panel: 1.25rem;
+  --shadow-ember: 0 18px 50px -18px rgba(217, 138, 60, 0.45);
+  --shadow-panel: 0 24px 70px -28px rgba(0, 0, 0, 0.85);
+
+  /* Тайминги микро-анимаций */
+  --ease-architectural: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --glass-bg: rgba(13, 19, 24, 0.66);
+    --glass-border: rgba(242, 236, 225, 0.12);
+    --glass-blur: blur(22px) saturate(135%);
+    --hairline: rgba(242, 236, 225, 0.08);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+  }
+
+  html {
+    background-color: var(--color-taiga-twilight);
+    color: var(--color-timber-cream);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    overflow: hidden;
+    font-family: var(--font-sans);
+    font-feature-settings: "ss01" 1, "cv11" 1;
+    background:
+      radial-gradient(1200px 700px at 78% 12%, rgba(217, 138, 60, 0.09), transparent 62%),
+      radial-gradient(900px 600px at 8% 88%, rgba(82, 107, 86, 0.14), transparent 65%),
+      var(--color-taiga-twilight);
+    color: var(--color-timber-cream);
+  }
+
+  ::selection {
+    background: rgba(217, 138, 60, 0.36);
+    color: var(--color-timber-cream);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-cedar-amber-bright);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Матовая минеральная стеклянная панель HUD */
+  .glass-panel {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-panel);
+    box-shadow:
+      var(--shadow-panel),
+      inset 0 1px 0 rgba(242, 236, 225, 0.06);
+    color: var(--color-timber-cream);
+    isolation: isolate;
+  }
+
+  .glass-panel-soft {
+    background: rgba(23, 28, 33, 0.56);
+    -webkit-backdrop-filter: blur(16px) saturate(125%);
+    backdrop-filter: blur(16px) saturate(125%);
+    border: 1px solid rgba(242, 236, 225, 0.09);
+    border-radius: 1rem;
+  }
+
+  .glass-divider {
+    height: 1px;
+    width: 100%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(242, 236, 225, 0.14) 18%,
+      rgba(242, 236, 225, 0.14) 82%,
+      transparent
+    );
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--color-frost-mist);
+  }
+
+  .display-title {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    line-height: 1.02;
+    color: var(--color-timber-cream);
+  }
+
+  .metric-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  .amber-glow {
+    box-shadow: var(--shadow-ember);
+  }
+
+  .hairline {
+    border-color: var(--hairline);
+  }
+}
+
+@layer utilities {
+  /* Тонкие фирменные скроллбары */
+  .scrollbar-architectural {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(242, 236, 225, 0.2) transparent;
+  }
+
+  .scrollbar-architectural::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .scrollbar-architectural::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-architectural::-webkit-scrollbar-thumb {
+    background: rgba(242, 236, 225, 0.16);
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .scrollbar-architectural::-webkit-scrollbar-thumb:hover {
+    background: rgba(217, 138, 60, 0.5);
+    background-clip: padding-box;
+  }
+
+  .scrollbar-architectural::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+/* Глобальные тонкие скроллбары для всех прокручиваемых областей */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(242, 236, 225, 0.16) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(242, 236, 225, 0.16);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(217, 138, 60, 0.48);
+}
+
+@keyframes ember-pulse {
+  0%,
+  100% {
+    opacity: 0.85;
+    filter: drop-shadow(0 0 4px rgba(237, 169, 88, 0.35));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 12px rgba(237, 169, 88, 0.7));
+  }
+}
+
+.animate-ember-pulse {
+  animation: ember-pulse 3.2s var(--ease-architectural) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ==========================================================================
+   Печать: чистый A4 «Архитектурный паспорт» без HUD и WebGL-оверлеев
+   ========================================================================== */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 12mm;
+  }
+
+  html,
+  body,
+  #root {
+    width: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #14181c !important;
+  }
+
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    font-size: 10.5pt;
+    line-height: 1.45;
+  }
+
+  canvas,
+  .no-print,
+  [data-print="hide"] {
+    display: none !important;
+  }
+
+  .glass-panel,
+  .glass-panel-soft {
+    background: #ffffff !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    border: 1px solid #c9c4b8 !important;
+    box-shadow: none !important;
+    color: #14181c !important;
+    border-radius: 0 !important;
+    break-inside: avoid;
+  }
+
+  .display-title,
+  h1,
+  h2,
+  h3 {
+    color: #14181c !important;
+  }
+
+  .eyebrow,
+  .text-frost-mist {
+    color: #4b545c !important;
+  }
+
+  .print-break-before {
+    break-before: page;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+  }
+
+  a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+}
