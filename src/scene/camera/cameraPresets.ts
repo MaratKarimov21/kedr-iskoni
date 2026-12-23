@@ -97,8 +97,13 @@ function applyPortraitMobileFraming(
     mode === 'HOUSE_EXTERIOR' ||
     mode === 'CUSTOM_PLOT_BUILDER';
 
-  const distScale = isWideStreet ? 1.35 : 1.26;
-  const targetYShift = isExteriorMode ? -1.1 : 0;
+  const aspect =
+    viewport && viewport.height > 0 ? viewport.width / viewport.height : 0.6;
+  const distScale = Math.min(
+    2.05,
+    Math.max(1.32, (isWideStreet ? 0.92 : 0.86) / Math.max(0.42, aspect)),
+  );
+  const targetYShift = isExteriorMode ? -0.95 : 0;
 
   const dx = preset.position[0] - preset.target[0];
   const dy = preset.position[1] - preset.target[1];

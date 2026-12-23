@@ -328,7 +328,7 @@ export function HouseInspectorPanel() {
               }}
               className="flex shrink-0 items-center gap-1 rounded-md border border-white/14 bg-white/[0.06] px-2.5 py-1 text-[11.5px] font-medium text-[#EFECE6] active:bg-white/[0.12]"
             >
-              <span>Свернуть к 3D-дому</span>
+              <span>Свернуть</span>
               <ChevronDown strokeWidth={1.6} className="h-3.5 w-3.5 text-[#C4935F]" />
             </button>
           </div>
