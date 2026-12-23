@@ -23,6 +23,7 @@ const CARDINAL_PRESETS: readonly { readonly label: string; readonly deg: number 
  * Renders zero floating UI on the top-left when closed.
  */
 export function AtmosphereDock() {
+  const mode = useSceneStore((s) => s.mode);
   const season = useSceneStore((s) => s.season);
   const timeOfDay = useSceneStore((s) => s.timeOfDay);
   const sunHour = useSceneStore((s) => s.sunHour);
@@ -52,6 +53,10 @@ export function AtmosphereDock() {
   const cardinal = formatCardinalRu(compassAzimuthDeg);
   const clampedHour = Math.min(22, Math.max(6, sunHour));
   const sunOrbitDeg = ((clampedHour - 6) / 16) * 210 + 75 + compassAzimuthDeg;
+  const isOverview = mode === 'STREET_OVERVIEW';
+  const topOffsetClasses = isOverview
+    ? 'top-[52px] max-h-[calc(100dvh-62px)] lg:top-[58px]'
+    : 'top-[88px] max-h-[calc(100dvh-96px)] sm:top-[52px] sm:max-h-[calc(100dvh-62px)] lg:top-[58px]';
 
   return (
     <AnimatePresence>
@@ -70,7 +75,7 @@ export function AtmosphereDock() {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             aria-label="Инсоляция и ориентация участка"
-            className="arch-sheet scrollbar-architectural pointer-events-auto fixed right-3 top-[88px] z-40 max-h-[calc(100dvh-100px)] w-[calc(100vw-1.5rem)] max-w-[320px] overflow-y-auto p-4 lg:right-5 lg:top-[58px]"
+            className={`arch-sheet scrollbar-architectural pointer-events-auto fixed right-2.5 z-40 w-[calc(100vw-1.25rem)] max-w-[324px] overflow-y-auto p-3.5 sm:right-3.5 sm:p-4 lg:right-5 ${topOffsetClasses}`}
           >
             {/* Responsive Season & Time selectors when viewport is narrower than xl */}
             <div className="mb-3.5 space-y-2.5 border-b border-white/[0.08] pb-3.5 xl:hidden">
@@ -91,7 +96,7 @@ export function AtmosphereDock() {
                           playDraftingTickSound();
                           setSeason(s);
                         }}
-                        className={`rounded-[5px] py-1.5 text-[11.5px] transition-colors ${
+                        className={`min-h-[34px] rounded-[5px] py-1.5 text-[11.5px] transition-colors ${
                           active
                             ? 'bg-white/[0.11] font-medium text-[#EFECE6]'
                             : 'text-[#8C939B] hover:text-[#EFECE6]'
@@ -121,7 +126,7 @@ export function AtmosphereDock() {
                           playDraftingTickSound();
                           setTimeOfDay(t);
                         }}
-                        className={`rounded-[5px] py-1.5 text-[11.5px] transition-colors ${
+                        className={`min-h-[34px] rounded-[5px] py-1.5 text-[11.5px] transition-colors ${
                           active
                             ? 'bg-white/[0.11] font-medium text-[#EFECE6]'
                             : 'text-[#8C939B] hover:text-[#EFECE6]'
@@ -184,7 +189,7 @@ export function AtmosphereDock() {
             <div className="mt-3.5">
               <div className="flex items-center justify-between text-[12px]">
                 <span className="text-[#8C939B]">Время солнца</span>
-                <span className="metric-mono text-[#EFECE6]">
+                <span className="metric-mono whitespace-nowrap text-[#EFECE6]">
                   {formatSunTimeRu(clampedHour)}
                 </span>
               </div>
@@ -199,9 +204,9 @@ export function AtmosphereDock() {
                   setSunHour(Number(e.target.value));
                 }}
                 aria-label="Время солнца"
-                className="arch-slider mt-2"
+                className="arch-slider mt-1.5"
               />
-              <div className="metric-mono mt-1.5 flex justify-between text-[10px] text-[#8C939B]">
+              <div className="metric-mono mt-1 flex justify-between text-[10px] text-[#8C939B]">
                 <span>06:00</span>
                 <span>13:30</span>
                 <span>17:30</span>
@@ -213,47 +218,51 @@ export function AtmosphereDock() {
             <div className="mt-3.5 border-t border-white/[0.08] pt-3">
               <div className="flex items-center justify-between text-[12px]">
                 <span className="text-[#8C939B]">Азимут Севера</span>
-                <span className="metric-mono text-[#EFECE6]">
-                  {Math.round(compassAzimuthDeg)}° · {cardinal.shortRu}
+                <span className="metric-mono whitespace-nowrap text-[#EFECE6]">
+                  {Math.round(compassAzimuthDeg)}°&nbsp;·&nbsp;{cardinal.shortRu}
                 </span>
               </div>
-              <div className="mt-2 flex items-center gap-2.5">
-                <input
-                  type="range"
-                  min={0}
-                  max={355}
-                  step={5}
-                  value={Math.round(compassAzimuthDeg)}
-                  onChange={(e) => {
-                    playDraftingTickSound();
-                    setCompassAzimuth(Number(e.target.value));
-                  }}
-                  aria-label="Поворот сторон света участка"
-                  className="arch-slider flex-1"
-                />
-                <div className="flex items-center gap-1">
-                  {CARDINAL_PRESETS.map((p) => {
-                    const isNear =
-                      Math.abs(((compassAzimuthDeg - p.deg + 540) % 360) - 180) <= 10;
-                    return (
-                      <button
-                        key={p.label}
-                        type="button"
-                        onClick={() => {
-                          playDraftingTickSound();
-                          setCompassAzimuth(p.deg);
-                        }}
-                        className={`metric-mono h-5 w-5 rounded text-[10px] transition-colors ${
-                          isNear
-                            ? 'bg-white/[0.14] font-medium text-[#EFECE6]'
-                            : 'bg-white/[0.04] text-[#8C939B] hover:text-[#EFECE6]'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    );
-                  })}
-                </div>
+
+              <input
+                type="range"
+                min={0}
+                max={355}
+                step={5}
+                value={Math.round(compassAzimuthDeg)}
+                onChange={(e) => {
+                  playDraftingTickSound();
+                  setCompassAzimuth(Number(e.target.value));
+                }}
+                aria-label="Поворот сторон света участка"
+                className="arch-slider mt-1.5"
+              />
+
+              <div
+                role="group"
+                aria-label="Быстрый выбор стороны света"
+                className="mt-1.5 grid grid-cols-4 gap-1 rounded-md bg-white/[0.03] p-0.5"
+              >
+                {CARDINAL_PRESETS.map((p) => {
+                  const isNear =
+                    Math.abs(((compassAzimuthDeg - p.deg + 540) % 360) - 180) <= 10;
+                  return (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => {
+                        playDraftingTickSound();
+                        setCompassAzimuth(p.deg);
+                      }}
+                      className={`metric-mono min-h-[30px] rounded-[4px] text-[11px] transition-colors lg:min-h-[24px] lg:text-[10.5px] ${
+                        isNear
+                          ? 'bg-white/[0.12] font-medium text-[#EFECE6]'
+                          : 'text-[#8C939B] hover:text-[#EFECE6]'
+                      }`}
+                    >
+                      {p.label}&nbsp;{p.deg}°
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

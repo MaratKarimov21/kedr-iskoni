@@ -1,3 +1,4 @@
+import { usePlotVisibility } from '../camera/usePlotVisibility';
 import { Line } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
@@ -33,7 +34,7 @@ void main() {
   if ( r > 1.0 ) discard;
 
   // Crisp outer architectural ring + soft inner hearth glow
-  float ring = smoothstep( 0.98, 0.90, r ) * smoothstep( 0.72, 0.87, r );
+  float ring = (1.0 - smoothstep( 0.90, 0.98, r )) * smoothstep( 0.72, 0.87, r );
   float softFill = pow( clamp( 1.0 - r, 0.0, 1.0 ), 2.2 ) * 0.28;
   float pulse = 0.86 + 0.14 * sin( uTime * 2.8 );
 
@@ -120,7 +121,9 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
   const bracketD = blueprint.specs.overallDepthM * 0.5 + 1.15;
   const tickLen = 1.05;
 
+  const plotRef = usePlotVisibility(plot);
   const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
+    if (e.pointerType === 'touch') return;
     const curMode = useSceneStore.getState().mode;
     if (curMode !== 'STREET_OVERVIEW') return;
     e.stopPropagation();
@@ -145,6 +148,7 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
   };
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 5) return;
     const state = useSceneStore.getState();
     const canSelect =
       state.mode === 'STREET_OVERVIEW' ||
@@ -161,6 +165,7 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
 
   return (
     <group
+      ref={plotRef}
       position={[plot.position[0], plot.position[1], plot.position[2]]}
       rotation={[0, plot.rotationY, 0]}
       name={`showcase-plot-${plot.plotNumber}-${houseId}`}

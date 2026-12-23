@@ -1,5 +1,5 @@
 import { Line } from '@react-three/drei';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { damp } from 'maath/easing';
 import { useEffect, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
@@ -176,6 +176,7 @@ export function ParametricHouse({
 }: ParametricHouseProps) {
   const hostGroupRef = useRef<THREE.Group>(null);
   const compiledRef = useRef<CompiledHouseAssembly | null>(null);
+  const gl = useThree((s) => s.gl);
   const interiorPointLightsRef = useRef<THREE.PointLight[]>([]);
   const onCompiledChangeRef = useRef(onCompiledChange);
   onCompiledChangeRef.current = onCompiledChange;
@@ -243,11 +244,13 @@ export function ParametricHouse({
     interiorPointLightsRef.current = pointLights;
 
     host.add(compiled.root);
+    gl.shadowMap.needsUpdate = true;
     compiledRef.current = compiled;
     onCompiledChangeRef.current?.(compiled);
 
     return () => {
       host.remove(compiled.root);
+      gl.shadowMap.needsUpdate = true;
       interiorPointLightsRef.current = [];
       if (compiledRef.current === compiled) {
         compiledRef.current = null;
@@ -255,7 +258,7 @@ export function ParametricHouse({
       onCompiledChangeRef.current?.(null);
       compiled.dispose();
     };
-  }, [blueprint, config, externalAssemblyRef]);
+  }, [blueprint, config, externalAssemblyRef, gl]);
 
   // Normalize cutaway mode for 1-story houses (e.g. Begonia or 1-story custom builds)
   const effectiveCutaway: HouseCutawayMode =
@@ -269,6 +272,7 @@ export function ParametricHouse({
 
     const dt = Math.min(Math.max(delta, 0), 0.1);
 
+    const prevAssembly = compiled.assemblyUniform.value;
     // 1. Update GPU stage-by-stage assembly uniform
     if (assemblyDriver === 'external' && externalAssemblyRef) {
       compiled.assemblyUniform.value = externalAssemblyRef.current;
@@ -314,6 +318,10 @@ export function ParametricHouse({
     const floor2Smooth = isOpening ? 0.37 : 0.28;
 
     const lift = liftStateRef.current;
+    if (prevAssembly !== compiled.assemblyUniform.value || lift.upperRoofY !== targetUpperRoofY ||
+        lift.lowerRoofY !== targetLowerRoofY || lift.gableY !== targetGableY || lift.floor2Y !== targetFloor2Y) {
+      gl.shadowMap.needsUpdate = true;
+    }
     damp(lift, 'upperRoofY', targetUpperRoofY, roofSmooth, dt);
     damp(lift, 'lowerRoofY', targetLowerRoofY, roofSmooth, dt);
     damp(lift, 'gableY', targetGableY, gableSmooth, dt);
@@ -358,7 +366,7 @@ export function ParametricHouse({
       compiled.floor1SectionCaps.visible = false;
     }
 
-    // Keep interiorLights group visible so constant NUM_POINT_LIGHTS=2 never triggers shader recompiles;
+    // Keep interiorLights group visible so constant NUM_POINT_LIGHTS=1 never triggers shader recompiles;
     // hide emissive ceiling lamp discs during cutaway or before Plot #4 walls enclose (stage >= 3.2).
     const state = useSceneStore.getState();
     const isAssemblyLit =
@@ -370,9 +378,7 @@ export function ParametricHouse({
       ceilingFixtures.visible = effectiveCutaway === 'EXTERIOR' && isAssemblyLit;
     }
 
-    // Smart Interior Light Culling with constant NUM_POINT_LIGHTS=2 invariant across all modes:
-    // Non-selected houses disable all PointLights; the focused house enables exactly 2 priority PointLights
-    // (1 on low quality), scaling intensity smoothly to 0 before Plot #4 walls enclose (zero shader recompiles!).
+    // One light is shared by the active room and exterior views.
     const isFocusedHouse =
       assemblyDriver === 'external'
         ? state.mode === 'CUSTOM_PLOT_BUILDER' ||
@@ -381,46 +387,11 @@ export function ParametricHouse({
           (state.mode === 'HOUSE_POV' && state.selectedHouseId === null)
         : state.mode !== 'STREET_OVERVIEW' && state.selectedHouseId === blueprint.id;
 
-    const lights = interiorPointLightsRef.current;
-    if (lights.length > 0) {
-      if (!isFocusedHouse) {
-        for (let i = 0; i < lights.length; i++) {
-          lights[i]!.visible = false;
-        }
-      } else {
-        const isInteriorInspect =
-          effectiveCutaway !== 'EXTERIOR' || state.mode === 'HOUSE_POV';
-        const maxActiveLights = state.qualityTier === 'low' ? 1 : 2;
-        const glowFactor = !isAssemblyLit
-          ? 0
-          : isInteriorInspect
-            ? 0.96
-            : 0.34 + 0.80 * GlobalSeasonalUniforms.uInteriorGlow.value;
-
-        // First pass: prioritize lights on the active floor during floorplan/POV inspection
-        let enabledCount = 0;
-        for (let pass = 0; pass < 2; pass++) {
-          for (let i = 0; i < lights.length; i++) {
-            const light = lights[i]!;
-            const onPreferredFloor =
-              !isInteriorInspect || light.userData.floorLevel === state.activeFloorView;
-            if ((pass === 0 && !onPreferredFloor) || (pass === 1 && onPreferredFloor)) {
-              continue;
-            }
-            if (enabledCount < maxActiveLights) {
-              const baseIntensity =
-                typeof light.userData.baseIntensity === 'number'
-                  ? light.userData.baseIntensity
-                  : 2.6;
-              light.visible = true;
-              light.intensity = baseIntensity * glowFactor;
-              enabledCount++;
-            } else {
-              light.visible = false;
-            }
-          }
-        }
-      }
+    const inspect = effectiveCutaway !== 'EXTERIOR' || state.mode === 'HOUSE_POV';
+    const glow = !isAssemblyLit ? 0 : inspect ? 0.96 : 0.34 + 0.80 * GlobalSeasonalUniforms.uInteriorGlow.value;
+    for (const light of interiorPointLightsRef.current) {
+      light.visible = isFocusedHouse;
+      if (isFocusedHouse) light.intensity = (light.userData.baseIntensity ?? 2.6) * glow;
     }
   });
 

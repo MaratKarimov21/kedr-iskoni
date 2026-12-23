@@ -6,7 +6,6 @@ export interface WoodPbrTextureSet {
   readonly species: WoodSpecies;
   readonly map: THREE.Texture;
   readonly normalMap: THREE.Texture;
-  readonly bumpMap: THREE.Texture;
   readonly roughnessMap: THREE.Texture;
   readonly endGrainMap: THREE.Texture;
   readonly endGrainNormalMap: THREE.Texture;
@@ -93,49 +92,8 @@ let tileFloorCache: SurfacePbrTextureSet | null = null;
 let larchDeckCache: SurfacePbrTextureSet | null = null;
 let terrainGroundCache: SurfacePbrTextureSet | null = null;
 
-type Canvas2DContextLike = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-
-interface CanvasSurfaceHandle {
-  readonly canvas: HTMLCanvasElement | OffscreenCanvas;
-  readonly ctx: Canvas2DContextLike;
-}
-
-/**
- * Attempts to allocate an `OffscreenCanvas` or `HTMLCanvasElement` 2D context.
- * Returns `null` in Node / headless Vitest (`jsdom` without native `canvas`),
- * enabling an instant `THREE.DataTexture` fallback.
- */
-function tryCreateCanvas2D(width: number, height: number): CanvasSurfaceHandle | null {
-  try {
-    if (typeof OffscreenCanvas !== 'undefined') {
-      const offscreen = new OffscreenCanvas(width, height);
-      const ctx = offscreen.getContext('2d');
-      if (ctx && typeof ctx.createImageData === 'function') {
-        return { canvas: offscreen, ctx };
-      }
-    }
-  } catch {
-    // Fall through to HTMLCanvasElement or DataTexture
-  }
-
-  try {
-    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
-      const el = document.createElement('canvas');
-      el.width = width;
-      el.height = height;
-      const ctx = el.getContext('2d');
-      if (ctx && typeof ctx.createImageData === 'function') {
-        return { canvas: el, ctx };
-      }
-    }
-  } catch {
-    // Headless fallback
-  }
-
-  return null;
-}
-
-/** Wraps an RGBA byte buffer into a `CanvasTexture` (browser) or `DataTexture` (headless Vitest/Node). */
+// Generated pixels are already RGBA bytes. Upload the same buffer directly
+// instead of holding a second canvas backing store for every PBR map.
 function createTextureFromRgbaBuffer(
   rgba: Uint8ClampedArray,
   width: number,
@@ -144,28 +102,16 @@ function createTextureFromRgbaBuffer(
   repeatX = 1,
   repeatY = 1,
 ): THREE.Texture {
-  const surface = tryCreateCanvas2D(width, height);
-  let texture: THREE.Texture;
-
-  if (surface) {
-    const imgData = surface.ctx.createImageData(width, height);
-    imgData.data.set(rgba);
-    surface.ctx.putImageData(imgData, 0, 0);
-    texture = new THREE.CanvasTexture(surface.canvas as unknown as HTMLCanvasElement);
-  } else {
-    const rawBytes = new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
-    const dataTex = new THREE.DataTexture(rawBytes, width, height, THREE.RGBAFormat);
-    dataTex.flipY = true;
-    texture = dataTex;
-  }
-
+  const bytes = new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
+  const texture = new THREE.DataTexture(bytes, width, height, THREE.RGBAFormat);
+  texture.flipY = true;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(repeatX, repeatY);
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
-  texture.anisotropy = 16;
+  texture.anisotropy = isSrgb ? 8 : 4;
   texture.colorSpace = isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.needsUpdate = true;
   return texture;
@@ -263,14 +209,8 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Resolves optimal procedural texture resolution: `512` in browser WebGL (4× faster startup), `64` in headless Vitest. */
-function resolveWoodResolution(): number {
-  return tryCreateCanvas2D(4, 4) ? 512 : 64;
-}
-
-function resolveSecondaryResolution(): number {
-  return tryCreateCanvas2D(4, 4) ? 512 : 64;
-}
+// Small deterministic fixtures for CPU-side geometry tests.
+const resolution = typeof window === 'undefined' ? 64 : 512;
 
 /**
  * Synthesizes a 512×512 seamless PBR timber grain & 256×256 concentric end-grain texture bundle
@@ -283,7 +223,7 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
   }
 
   const profile = SPECIES_PROFILES[species];
-  const size = resolveWoodResolution();
+  const size = resolution;
   const seedBase = species === 'pine' ? 101 : species === 'spruce' ? 211 : 307;
 
   // Multi-scale periodic noise fields (seamless along both X = grain direction and Y = cross-grain)
@@ -293,7 +233,6 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
 
   const pixelCount = size * size;
   const albedoRgba = new Uint8ClampedArray(pixelCount * 4);
-  const bumpRgba = new Uint8ClampedArray(pixelCount * 4);
   const roughRgba = new Uint8ClampedArray(pixelCount * 4);
   const heightField = new Float32Array(pixelCount);
 
@@ -355,7 +294,9 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
       const latewood = Math.pow(Math.sin(ringFract * Math.PI), 2.6);
       const fineFiber = (nFiber - 0.5) * profile.fiberStrength;
 
-      const blend = Math.min(1, Math.max(0, latewood * 0.78 + knotFactor * 0.52 + fineFiber));
+      const blend = Math.min(1, Math.max(0,
+        latewood * (0.25 + 0.24 * nFiber) + 0.10 + knotFactor * 0.52 + fineFiber,
+      ));
       const shadeMul = 1 + staveTone - glueSeam * 0.07 - knotFactor * 0.24;
 
       const r = (profile.baseR + (profile.lateR - profile.baseR) * blend) * shadeMul;
@@ -374,12 +315,6 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
         Math.max(0, 0.52 + latewood * 0.28 + fineFiber * 0.65 - glueSeam * 0.16 - knotFactor * 0.08),
       );
       heightField[i] = h;
-      const hByte = clampByte(h * 255);
-      bumpRgba[p4] = hByte;
-      bumpRgba[p4 + 1] = hByte;
-      bumpRgba[p4 + 2] = hByte;
-      bumpRgba[p4 + 3] = 255;
-
       // Roughness: latewood is denser and slightly more satin-glossy under oil than earlywood pores
       const rough =
         profile.maxRoughness -
@@ -461,7 +396,6 @@ export function getWoodPbrTextures(species: WoodSpecies): WoodPbrTextureSet {
     species,
     map: createTextureFromRgbaBuffer(albedoRgba, size, size, true, 1, 1),
     normalMap: createTextureFromRgbaBuffer(normalRgba, size, size, false, 1, 1),
-    bumpMap: createTextureFromRgbaBuffer(bumpRgba, size, size, false, 1, 1),
     roughnessMap: createTextureFromRgbaBuffer(roughRgba, size, size, false, 1, 1),
     endGrainMap: createTextureFromRgbaBuffer(endAlbedo, endSize, endSize, true, 1, 1),
     endGrainNormalMap: createTextureFromRgbaBuffer(endNormalRgba, endSize, endSize, false, 1, 1),
@@ -481,7 +415,7 @@ export function getRoofPbrTextures(roofMaterial: RoofMaterialId): SurfacePbrText
     return cached;
   }
 
-  const size = resolveSecondaryResolution();
+  const size = resolution;
   const noise = buildPeriodicNoiseField(size, 24, 24, 503);
   const count = size * size;
   const albedo = new Uint8ClampedArray(count * 4);
@@ -569,7 +503,7 @@ export function getPlinthStoneTextures(): SurfacePbrTextureSet {
     return plinthStoneCache;
   }
 
-  const size = resolveSecondaryResolution();
+  const size = resolution;
   const noise = buildPeriodicNoiseField(size, 16, 16, 617);
   const micro = buildPeriodicNoiseField(size, 48, 48, 641);
   const count = size * size;
@@ -634,7 +568,7 @@ export function getCobblestoneStreetTextures(): SurfacePbrTextureSet {
     return cobblestoneCache;
   }
 
-  const size = resolveSecondaryResolution();
+  const size = resolution;
   const noise = buildPeriodicNoiseField(size, 20, 20, 811);
   const micro = buildPeriodicNoiseField(size, 64, 64, 829);
   const count = size * size;
@@ -709,7 +643,7 @@ export function getFloorSurfaceTextures(kind: 'oak' | 'tile' | 'deck'): SurfaceP
   if (kind === 'tile' && tileFloorCache) return tileFloorCache;
   if (kind === 'deck' && larchDeckCache) return larchDeckCache;
 
-  const size = resolveSecondaryResolution();
+  const size = resolution;
   const noise = buildPeriodicNoiseField(size, 16, 48, kind === 'oak' ? 907 : kind === 'tile' ? 919 : 937);
   const count = size * size;
   const albedo = new Uint8ClampedArray(count * 4);
@@ -815,7 +749,7 @@ export function getTerrainGroundTextures(): SurfacePbrTextureSet {
     return terrainGroundCache;
   }
 
-  const size = resolveWoodResolution();
+  const size = resolution;
   const macroNoise = buildPeriodicNoiseField(size, 6, 6, 1103);
   const midNoise = buildPeriodicNoiseField(size, 18, 18, 1129);
   const tuftNoise = buildPeriodicNoiseField(size, 56, 56, 1151);
@@ -916,6 +850,7 @@ function yieldAnimationFrame(): Promise<void> {
  */
 export async function prewarmAllMaterialsAsync(
   onProgress?: (pct: number, stageLabelRu: string) => void,
+  active?: { spruce: boolean; roofs: ReadonlySet<RoofMaterialId> },
 ): Promise<void> {
   const stages: ReadonlyArray<{
     readonly pct: number;
@@ -938,18 +873,18 @@ export async function prewarmAllMaterialsAsync(
     },
     {
       pct: 48,
-      label: 'Панели CLT-TERMO и ели…',
+      label: 'Подготовка стен…',
       run: () => {
-        getWoodPbrTextures('spruce');
+        if (!active || active.spruce) getWoodPbrTextures('spruce');
       },
     },
     {
       pct: 64,
       label: 'Кровельные покрытия…',
       run: () => {
-        getRoofPbrTextures('metal_tile');
-        getRoofPbrTextures('standing_seam');
-        getRoofPbrTextures('soft_shingle');
+        for (const roof of active?.roofs ?? (['metal_tile', 'standing_seam', 'soft_shingle'] as const)) {
+          getRoofPbrTextures(roof);
+        }
       },
     },
     {

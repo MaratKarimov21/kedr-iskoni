@@ -11,6 +11,8 @@ import type {
   WoodSpecies,
 } from '../../contracts';
 import { GlobalSeasonalUniforms, patchSeasonalMaterial } from './seasonalShaderPatch';
+import { computeExteriorDoorSconcePose } from '../geometry/openingMesher';
+import { computeWallFrame } from '../geometry/wallMesher';
 import {
   getFloorSurfaceTextures,
   getPlinthStoneTextures,
@@ -125,7 +127,7 @@ function patchWarmArchitecturalGlass(material: THREE.MeshPhysicalMaterial): THRE
         float kedrStoryFrac = clamp( fract( max( vKedrGlassWorldY - 0.35, 0.0 ) / 3.05 ), 0.0, 1.0 );
         float kedrVertWarmth = 0.58 + 0.42 * smoothstep( 0.08, 0.72, kedrStoryFrac );
 
-        vec3 kedrWarmRim = vec3( 1.0, 0.69, 0.33 );
+        vec3 kedrWarmRim = vec3( 1.0, 0.52, 0.18 );
         vec3 kedrSkyReflect = mix(
           vec3( 0.22, 0.35, 0.52 ),
           vec3( 0.46, 0.58, 0.74 ),
@@ -133,13 +135,15 @@ function patchWarmArchitecturalGlass(material: THREE.MeshPhysicalMaterial): THRE
         );
 
         // Delicate warm glass veil (0.28..0.44) + natural sky/snow Fresnel glazing reflection
-        vec3 kedrGlassGlow = kedrWarmRim * ( 0.26 + 0.17 * kedrVertWarmth ) * uInteriorGlow * ( 1.0 - kedrGlassFresnel * 0.62 );
-        vec3 kedrGrazingSky = kedrSkyReflect * kedrGlassFresnel * mix( 0.44, 0.24, clamp( uInteriorGlow, 0.0, 1.0 ) );
+        vec3 kedrGlassGlow = kedrWarmRim * ( 0.19 + 0.39 * kedrVertWarmth ) * uInteriorGlow * ( 1.0 - kedrGlassFresnel * 0.62 );
+        vec3 kedrReflection = inverseTransformDirection( reflect( -normalize(vViewPosition), normalize(vNormal) ), viewMatrix );
+        float kedrSkyBand = smoothstep( -0.02, 0.26, kedrReflection.y );
+        vec3 kedrGrazingSky = kedrSkyReflect * (kedrGlassFresnel + 0.58 * kedrSkyBand) * mix( 0.58, 0.24, clamp( uInteriorGlow, 0.0, 1.0 ) );
         totalEmissiveRadiance += kedrGlassGlow + kedrGrazingSky;
 
         // Genuinely translucent architectural glazing (0.28..0.42 straight-on, richer reflection at grazing angles)
-        float kedrCenterAlpha = mix( 0.28, 0.38, clamp( uInteriorGlow, 0.0, 1.0 ) );
-        diffuseColor.a = clamp( kedrCenterAlpha + kedrGlassFresnel * 0.30, 0.26, 0.68 );`,
+        float kedrCenterAlpha = mix( 0.23, 0.31, clamp( uInteriorGlow, 0.0, 1.0 ) );
+        diffuseColor.a = clamp( kedrCenterAlpha + kedrGlassFresnel * 0.30 + kedrSkyBand * 0.18, 0.26, 0.68 );`,
       );
     }
   };
@@ -204,6 +208,49 @@ function patchInteriorWarmBounce<T extends THREE.MeshStandardMaterial>(
   return material;
 }
 
+/** Project the two warm beams of each entrance light onto its timber wall.
+ * The mesh and shader share the anchor, even when wall thickness changes.
+ * No additional shadow maps or per-scene point lights are needed. */
+function lightEntrances(mat: THREE.MeshStandardMaterial, bp: HouseBlueprint, config: HouseVisualConfig) {
+  const floor = bp.floors[0];
+  if (!floor) return;
+  const lights: THREE.Vector3[] = [];
+  for (const wall of floor.walls) {
+    if (wall.role !== 'exterior') continue;
+    const frame = computeWallFrame(wall, floor, config);
+    if (!frame) continue;
+    for (const opening of wall.openings) {
+      const pose = computeExteriorDoorSconcePose(wall, opening, frame, floor.elevationY);
+      if (pose) lights.push(new THREE.Vector3(...pose.center));
+    }
+  }
+  if (!lights.length) return;
+  const seasonal = mat.onBeforeCompile;
+  const key = mat.customProgramCacheKey();
+  mat.customProgramCacheKey = () => `${key}|porch-${lights.length}`;
+  mat.onBeforeCompile = function (shader, renderer) {
+    seasonal.call(this, shader, renderer);
+    shader.uniforms.uPorchLights = { value: lights };
+    shader.vertexShader = 'varying vec3 vHousePoint;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nvHousePoint = position;',
+    );
+    shader.fragmentShader = `varying vec3 vHousePoint;
+      uniform vec3 uPorchLights[${lights.length}];
+    ` + shader.fragmentShader.replace('#include <emissivemap_fragment>', /* glsl */ `
+      #include <emissivemap_fragment>
+      float glow = 0.0;
+      for (int i = 0; i < ${lights.length}; i++) {
+        vec3 p = vHousePoint - uPorchLights[i];
+        float h = abs(p.y);
+        float width = 0.11 + 0.42 * h;
+        float beam = 1.0 - smoothstep(0.28 * width, width, length(p.xz));
+        glow += beam * smoothstep(0.06, 0.16, h) * (1.0 - smoothstep(0.12, 1.65, h));
+      }
+      totalEmissiveRadiance += diffuseColor.rgb * vec3(3.1, 1.98, 0.9) * glow * uInteriorGlow;
+    `);
+  };
+}
+
 /**
  * Factory creating a `HouseMaterialProvider` covering all 21 `HouseMaterialRole`s with
  * procedural 512×512 PBR timber textures, seasonal snow shaders, warm 2700K glass,
@@ -226,23 +273,26 @@ export function createHouseMaterialProvider(): HouseMaterialProvider {
       case 'facade_timber': {
         const isClt = config.wallSystem === 'clt_thermo_220';
         const mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(FACADE_STAIN_HEX[config.facadeColor]),
+          // Normalize the stain for the amber albedo already in the wood map.
+          color: new THREE.Color(FACADE_STAIN_HEX[config.facadeColor]).multiply(
+            new THREE.Color(1.38, 1.76, 2.06),
+          ),
           map: wood.map,
           normalMap: wood.normalMap,
           normalScale: new THREE.Vector2(isClt ? 0.42 : 0.65, isClt ? 0.42 : 0.65),
-          bumpMap: wood.bumpMap,
-          bumpScale: isClt ? 0.008 : 0.014,
           roughnessMap: wood.roughnessMap,
           roughness: isClt ? 0.50 : 0.54,
           metalness: 0.02,
           envMapIntensity: 0.85,
         });
-        return patchSeasonalMaterial(mat, {
-          allowSnow: true,
-          snowStrength: 0.22,
+        patchSeasonalMaterial(mat, {
+          // The narrow bevels are sheltered by the course above.
+          allowSnow: false,
           allowWetness: true,
           allowScannerWave: true,
         });
+        lightEntrances(mat, blueprint, config);
+        return mat;
       }
 
       case 'end_grain_timber': {
@@ -257,8 +307,7 @@ export function createHouseMaterialProvider(): HouseMaterialProvider {
           envMapIntensity: 0.7,
         });
         return patchSeasonalMaterial(mat, {
-          allowSnow: true,
-          snowStrength: 0.30,
+          allowSnow: false,
           allowWetness: true,
           allowScannerWave: true,
         });
@@ -266,16 +315,16 @@ export function createHouseMaterialProvider(): HouseMaterialProvider {
 
       case 'interior_wall': {
         const mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(species === 'cedar' ? '#E8CFB4' : '#EFE3CE'),
+          color: new THREE.Color(species === 'cedar' ? '#E8D8C6' : '#F3EFE8'),
           map: wood.map,
           normalMap: wood.normalMap,
-          normalScale: new THREE.Vector2(0.32, 0.32),
+          normalScale: new THREE.Vector2(0.14, 0.14),
           roughness: 0.64,
           metalness: 0.0,
           emissive: new THREE.Color('#3A220F'),
           emissiveIntensity: 0.08,
         });
-        return patchInteriorWarmBounce(mat, 0.56);
+        return patchInteriorWarmBounce(mat, 0.34);
       }
 
       case 'trim': {
@@ -501,7 +550,7 @@ export function createHouseMaterialProvider(): HouseMaterialProvider {
 
       case 'furniture_wood': {
         const mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color('#CFA87E'),
+          color: new THREE.Color('#C8AF99'),
           map: wood.map,
           roughness: 0.58,
           metalness: 0.02,
@@ -511,7 +560,7 @@ export function createHouseMaterialProvider(): HouseMaterialProvider {
 
       case 'furniture_fabric': {
         const mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color('#DFD7C8'),
+          color: new THREE.Color('#FAFAF9'),
           roughness: 0.88,
           metalness: 0.0,
         });

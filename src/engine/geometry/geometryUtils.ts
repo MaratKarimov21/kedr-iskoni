@@ -80,6 +80,16 @@ export class GeometryBucket {
   readonly buildOrders: number[] = [];
   readonly anchors: number[] = [];
   readonly indices: number[] = [];
+  private readonly colors: number[] = [];
+
+  /** Tint a batch of components without another material or draw call. */
+  tintSince(start: number, tint: THREE.Color): void {
+    while (this.colors.length < start * 3) this.colors.push(255);
+    const r = Math.round(tint.r * 255);
+    const g = Math.round(tint.g * 255);
+    const b = Math.round(tint.b * 255);
+    for (let i = start; i < this.vertexCount; i++) this.colors.push(r, g, b);
+  }
 
   get vertexCount(): number {
     return this.positions.length / 3;
@@ -667,9 +677,14 @@ export class GeometryBucket {
     geo.setAttribute('aStage', new THREE.Float32BufferAttribute(this.stages, 1));
     geo.setAttribute('aBuildOrder', new THREE.Float32BufferAttribute(this.buildOrders, 1));
     geo.setAttribute('aAnchor', new THREE.Float32BufferAttribute(this.anchors, 3));
+    if (this.colors.length) {
+      while (this.colors.length < this.positions.length) this.colors.push(255);
+      geo.setAttribute('color', new THREE.Uint8BufferAttribute(this.colors, 3, true));
+    }
     geo.setIndex(this.indices);
     geo.computeBoundingBox();
-    geo.computeBoundingSphere();
+    // Conservative culling sphere. Avoid traversing every vertex twice again.
+    geo.boundingSphere = geo.boundingBox!.getBoundingSphere(new THREE.Sphere());
     return geo;
   }
 }
@@ -744,6 +759,7 @@ export class MeshBatcher {
       }
       createdGeometries.push(geo);
       const mat = getMaterial(role);
+      if (geo.hasAttribute('color')) mat.vertexColors = true;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.name = `${namePrefix}_${role}`;
       mesh.userData.materialRole = role;

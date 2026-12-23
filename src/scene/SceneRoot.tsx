@@ -1,9 +1,9 @@
-import { PerformanceMonitor } from '@react-three/drei';
-import type { PerformanceMonitorApi } from '@react-three/drei';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { addAfterEffect, Canvas, useThree } from '@react-three/fiber';
+import { Component, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { createCanvasCopy, needsCanvasCopy, snapshotFromCopy } from './canvasPresentation';
+import { drawingPixelRatio } from './renderProfile';
 import * as THREE from 'three';
-import type { QualityTier } from '../contracts';
 import { prewarmAllMaterialsAsync } from '../engine/materials';
 import { useSceneStore } from '../store';
 import { CustomPlotHouse } from './builder';
@@ -26,72 +26,79 @@ function publishLoadProgress(detail: KedrLoadProgressDetail): void {
   if (typeof window === 'undefined') return;
   const win = window as KedrProgressWindow;
   win.__kedrLoadProgress = detail;
-  if (detail.ready) {
-    win.__kedrSceneReady = true;
-  }
+  win.__kedrSceneReady = detail.ready;
   window.dispatchEvent(new CustomEvent<KedrLoadProgressDetail>('kedr-load-progress', { detail }));
 }
 
-/**
- * Runs non-blocking rAF-paced procedural PBR texture prewarming, notifies the UI preloader
- * via `window.__kedrLoadProgress` + `'kedr-load-progress'` events, mounts the 3D village with
- * 100% warm caches, and signals `ready: true` (`window.__kedrSceneReady = true`) strictly after
- * 2 rendered WebGL frames so the preloader dissolves cleanly onto a fully painted village.
- */
-function FirstFrameReadyBeacon({
-  materialsReady,
-  onMaterialsReady,
-}: {
-  readonly materialsReady: boolean;
-  readonly onMaterialsReady: () => void;
-}) {
-  const readyEmittedRef = useRef(false);
-  const postMountFramesRef = useRef(0);
-  const materialsReadyRef = useRef(materialsReady);
-  materialsReadyRef.current = materialsReady;
+// Mount inside Suspense, after the village. Only count completed draws from this
+// renderer, never the empty Canvas frames during prewarming or font loading.
+type CopySurface = RefObject<HTMLCanvasElement | null>;
 
+function FirstFrameReadyBeacon({ surface, onFallback }: { surface: CopySurface; onFallback: () => void }) {
+  const gl = useThree((s) => s.gl);
   useEffect(() => {
-    let cancelled = false;
-    publishLoadProgress({ pct: 8, label: 'Инициализация 3D-сцены…', ready: false });
-
-    void prewarmAllMaterialsAsync((pct, label) => {
-      if (!cancelled) {
-        publishLoadProgress({ pct, label, ready: false });
+    let lastFrame = gl.info.render.frame;
+    let frames = 0;
+    let copy: (() => void) | undefined;
+    const context = gl.getContext();
+    const unsubscribe = addAfterEffect(() => {
+      if (gl.info.render.frame === lastFrame || !gl.info.render.calls || context.isContextLost()) return;
+      lastFrame = gl.info.render.frame;
+      if (copy) return copy();
+      if (++frames < 2) return;
+      if (!surface.current) return;
+      const prevTarget = gl.getRenderTarget();
+      let requiresCopy = false;
+      try {
+        if (prevTarget) gl.setRenderTarget(null);
+        requiresCopy = needsCanvasCopy(context);
+      } finally {
+        if (prevTarget) gl.setRenderTarget(prevTarget);
       }
-    }).then(() => {
-      if (cancelled) return;
-      publishLoadProgress({ pct: 95, label: 'Сборка кедрового квартала…', ready: false });
-      onMaterialsReady();
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [onMaterialsReady]);
-
-  useFrame(() => {
-    if (readyEmittedRef.current || !materialsReadyRef.current) {
-      return;
-    }
-    postMountFramesRef.current += 1;
-    if (postMountFramesRef.current >= 2) {
-      readyEmittedRef.current = true;
+      if (requiresCopy) {
+        copy = createCanvasCopy(context, surface.current);
+        copy();
+        onFallback();
+      } else {
+        unsubscribe();
+      }
       publishLoadProgress({ pct: 100, label: 'Кедровый квартал готов', ready: true });
-    }
-  });
-
+    });
+    return unsubscribe;
+  }, [gl, surface, onFallback]);
   return null;
 }
 
-function resolveDprRange(tier: QualityTier): [number, number] {
-  switch (tier) {
-    case 'high':
-      return [1, 1.5];
-    case 'medium':
-      return [1, 1.25];
-    case 'low':
-      return [0.85, 1];
-  }
+function SceneUnavailable() {
+  return (
+    <div role="alert" className="fixed inset-0 z-[100] grid place-content-center bg-[#101820] px-8 text-center">
+      <h1 className="font-serif text-3xl">Не удалось открыть квартал</h1>
+      <p className="my-4 max-w-sm text-sm text-white/75">Для просмотра домов нужна поддержка WebGL 2. Попробуйте перезагрузить страницу или открыть её в другом браузере.</p>
+      <button className="mx-auto rounded-md bg-[#d2a16b] px-5 py-3 text-black" onClick={() => window.location.reload()}>Перезагрузить</button>
+    </div>
+  );
+}
+
+class SceneBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <SceneUnavailable /> : this.props.children; }
+}
+
+function ContextRecovery() {
+  const gl = useThree((s) => s.gl);
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    const canvas = gl.domElement;
+    const onLoss = (e: Event) => {
+      e.preventDefault();
+      setLost(true);
+    };
+    canvas.addEventListener('webglcontextlost', onLoss);
+    return () => canvas.removeEventListener('webglcontextlost', onLoss);
+  }, [gl]);
+  if (lost) throw new Error('WebGL context lost');
+  return null;
 }
 
 /**
@@ -99,106 +106,94 @@ function resolveDprRange(tier: QualityTier): [number, number] {
  * so PDF Passport screenshots stay crisp with `preserveDrawingBuffer: false`
  * (eliminating per-frame backbuffer copy stalls on Retina displays).
  */
-function CanvasSnapshotBridge() {
+function CanvasSnapshotBridge({ surface }: { surface: CopySurface }) {
   const { gl, scene, camera } = useThree();
 
   useEffect(() => {
     const captureSnapshot = (): string | null => {
+      if (surface.current && !surface.current.hidden) return snapshotFromCopy(surface.current);
+      const prevTarget = gl.getRenderTarget();
       try {
-        const prevTarget = gl.getRenderTarget();
         gl.setRenderTarget(null);
         gl.render(scene, camera);
         const dataUrl = gl.domElement.toDataURL('image/png');
-        gl.setRenderTarget(prevTarget);
         return dataUrl.startsWith('data:image/') ? dataUrl : null;
       } catch {
         return null;
+      } finally {
+        gl.setRenderTarget(prevTarget);
       }
     };
 
     const win = window as unknown as { __captureKedrSnapshot?: () => string | null };
     win.__captureKedrSnapshot = captureSnapshot;
 
-    // Also refresh snapshot whenever Passport modal opens so direct canvas.toDataURL() callers never see a cleared buffer
-    const unsubscribe = useSceneStore.subscribe(
-      (s) => s.passportModalOpen,
-      (isOpen) => {
-        if (isOpen) {
-          const snap = captureSnapshot();
-          if (snap) {
-            useSceneStore.getState().setCapturedSnapshotDataUrl(snap);
-          }
-        }
-      },
-    );
-
     return () => {
-      unsubscribe();
       if (win.__captureKedrSnapshot === captureSnapshot) {
         delete win.__captureKedrSnapshot;
       }
     };
-  }, [gl, scene, camera]);
+  }, [gl, scene, camera, surface]);
 
   return null;
 }
 
-/**
- * Full-viewport WebGL 3D architectural stage for «Кедр × Искони».
- * Integrates the Blue-Hour village environment, 1:1 Iskoni showcase houses,
- * Plot #4 live parametric builder, 3D Solar Insolation Compass, cinematic CameraRig,
- * adaptive PerformanceMonitor governor, and procedural WebAudio SoundscapeController.
- */
-export function SceneRoot() {
-  const qualityTier = useSceneStore((s) => s.qualityTier);
-  const setQualityTier = useSceneStore((s) => s.setQualityTier);
-  const setFpsEstimate = useSceneStore((s) => s.setFpsEstimate);
+function RoomReadout() {
+  const floorplan = useSceneStore((s) => s.mode.includes('FLOORPLAN'));
+  const room = useSceneStore((s) => s.hoveredRoom);
+  if (!floorplan) return null;
+  return (
+    <output
+      className="pointer-events-none absolute top-[90px] left-3 z-10 max-w-[65vw] rounded-lg bg-[#151b23]/90 px-3 py-2 text-xs text-[#efece6] sm:top-[56px] md:hidden"
+      aria-live="polite"
+    >
+      {room ? <>{room.nameRu} · {room.areaM2.toLocaleString('ru-RU')} м²</> : 'Нажмите на комнату'}
+    </output>
+  );
+}
+
+function SceneCanvas() {
+  const surface = useRef<HTMLCanvasElement>(null);
+  const [copyRequired, setCopyRequired] = useState(false);
+  const onFallback = useCallback(() => setCopyRequired(true), []);
+  // Mobile uses direct multisampled rendering. Never swap composers or recreate
+  // framebuffers in response to a transient FPS dip while orbiting.
+  const [mobile] = useState(() => window.matchMedia('(pointer: coarse), (max-width: 767px)').matches);
+  const getDpr = useCallback(() => drawingPixelRatio(
+    window.innerWidth, window.innerHeight, window.devicePixelRatio, mobile,
+  ), [mobile]);
+  const [dpr, setDpr] = useState(getDpr);
   const [materialsReady, setMaterialsReady] = useState(false);
-
-  // Auto-detect mobile viewports on mount for responsive 60 FPS shading & memory footprint
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setQualityTier('medium');
-    }
-  }, [setQualityTier]);
+    const resize = () => setDpr(getDpr());
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, [getDpr]);
 
-  const handleMaterialsReady = useCallback(() => {
-    setMaterialsReady(true);
-  }, []);
-
-  const dpr = useMemo(() => resolveDprRange(qualityTier), [qualityTier]);
-
-  const handlePerfIncline = useCallback(
-    (api: PerformanceMonitorApi) => {
-      const nextTier: QualityTier = api.factor >= 0.7 ? 'high' : 'medium';
-      if (useSceneStore.getState().qualityTier !== nextTier) {
-        setQualityTier(nextTier);
-        setFpsEstimate(api.fps);
+  useEffect(() => {
+    let cancelled = false;
+    useSceneStore.getState().setQualityTier(mobile ? 'medium' : 'high');
+    publishLoadProgress({ pct: 8, label: 'Инициализация 3D-сцены…', ready: false });
+    const { houseConfigs, customParams } = useSceneStore.getState();
+    const configs = [...Object.values(houseConfigs), customParams];
+    void prewarmAllMaterialsAsync((pct, label) => {
+      if (!cancelled) publishLoadProgress({ pct, label, ready: false });
+    }, {
+      spruce: configs.some((cfg) => cfg.wallSystem === 'clt_thermo_220'),
+      roofs: new Set(configs.map((cfg) => cfg.roofMaterial)),
+    }).then(() => {
+      if (cancelled) return;
+      publishLoadProgress({ pct: 95, label: 'Сборка кедрового квартала…', ready: false });
+      setMaterialsReady(true);
+    }).catch((error: unknown) => {
+      if (!cancelled) {
+        console.error(error);
+        setFailed(true);
       }
-    },
-    [setFpsEstimate, setQualityTier],
-  );
-
-  const handlePerfDecline = useCallback(
-    (api: PerformanceMonitorApi) => {
-      const nextTier: QualityTier = api.factor <= 0.35 ? 'low' : 'medium';
-      if (useSceneStore.getState().qualityTier !== nextTier) {
-        setQualityTier(nextTier);
-        setFpsEstimate(api.fps);
-      }
-    },
-    [setFpsEstimate, setQualityTier],
-  );
-
-  const handlePerfFallback = useCallback(
-    (api: PerformanceMonitorApi) => {
-      if (useSceneStore.getState().qualityTier !== 'low') {
-        setQualityTier('low');
-        setFpsEstimate(api.fps);
-      }
-    },
-    [setFpsEstimate, setQualityTier],
-  );
+    });
+    return () => { cancelled = true; };
+  }, [mobile]);
 
   const handlePointerMissed = useCallback(() => {
     const state = useSceneStore.getState();
@@ -207,16 +202,18 @@ export function SceneRoot() {
     }
   }, []);
 
+  if (failed) throw new Error('Material initialization failed');
   return (
     <div
       id="kedr-webgl-canvas"
-      className="fixed inset-0 h-screen w-screen touch-none overflow-hidden bg-[#0B1014]"
+      className="fixed inset-0 touch-none overflow-hidden bg-[#0B1014]"
     >
       <Canvas
         shadows
-        dpr={dpr}
+        dpr={copyRequired ? Math.min(dpr, 1.5) : dpr}
         gl={{
-          antialias: true,
+          antialias: mobile,
+          alpha: false,
           preserveDrawingBuffer: false,
           localClippingEnabled: true,
           powerPreference: 'high-performance',
@@ -231,29 +228,27 @@ export function SceneRoot() {
         }}
         onPointerMissed={handlePointerMissed}
       >
-        <CanvasSnapshotBridge />
-        <FirstFrameReadyBeacon
-          materialsReady={materialsReady}
-          onMaterialsReady={handleMaterialsReady}
-        />
-
-        <PerformanceMonitor
-          onIncline={handlePerfIncline}
-          onDecline={handlePerfDecline}
-          onFallback={handlePerfFallback}
-        />
-
+        <CanvasSnapshotBridge surface={surface} />
+        <ContextRecovery />
         {materialsReady && (
           <Suspense fallback={null}>
             <KedrQuarterEnvironment />
             <ShowcaseStreetHouses />
             <CustomPlotHouse />
             <SunInsolationCompass3D />
+            <FirstFrameReadyBeacon surface={surface} onFallback={onFallback} />
           </Suspense>
         )}
 
         <CameraRig />
       </Canvas>
+      <canvas ref={surface} hidden aria-hidden="true"
+        className="pointer-events-none absolute inset-0 h-full w-full -scale-y-100" />
+      <RoomReadout />
     </div>
   );
+}
+
+export function SceneRoot() {
+  return <SceneBoundary><SceneCanvas /></SceneBoundary>;
 }

@@ -1,4 +1,5 @@
 import { Fragment, createElement } from 'react';
+import { ForestHorizon } from './ForestHorizon';
 import { AtmosphereRig } from './AtmosphereRig';
 import { PlotFourGeodesyCanvas } from './PlotFourGeodesyCanvas';
 import { SeasonalFoliage } from './SeasonalFoliage';
@@ -25,6 +26,7 @@ export function KedrQuarterEnvironment() {
     null,
     createElement(AtmosphereRig),
     createElement(StreetEnvironment),
+    createElement(ForestHorizon),
     createElement(SeasonalFoliage),
     createElement(PlotFourGeodesyCanvas),
     createElement(WeatherParticles),

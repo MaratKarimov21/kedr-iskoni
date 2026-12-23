@@ -79,28 +79,30 @@ export function TopBrandBar() {
       className="no-print arch-topbar pointer-events-auto fixed inset-x-0 top-0 z-30"
     >
       {/* =====================================================================
-          MOBILE & TABLET (< 1024px): Clean 2-Tier Non-Overflowing Header (82px)
+          PORTRAIT MOBILE (< 640px):
+          - 1-row 46px header in STREET_OVERVIEW (zero duplication with bottom index card)
+          - 2-row 82px fitted header in House / Plot #4 / POV modes (zero scroll or edge clipping)
          ===================================================================== */}
-      <div className="flex flex-col lg:hidden">
-        {/* Row 1 (44px): Wordmark on left; Среда (Зима · Вечер), Звук, Поделиться on right */}
-        <div className="flex h-[44px] items-center justify-between gap-2 px-3.5">
+      <div className="flex flex-col sm:hidden">
+        {/* Row 1 (46px): Wordmark on left; Среда, Звук, Поделиться on right (fits 320px–639px with margin) */}
+        <div className="flex h-[46px] items-center justify-between gap-1.5 px-2.5">
           <button
             type="button"
             onClick={() => {
               playDraftingTickSound();
               enterStreetOverview();
             }}
-            className="flex shrink-0 items-center gap-2 text-left transition-opacity active:opacity-80"
+            className="flex min-h-[36px] min-w-0 shrink items-center text-left transition-opacity active:opacity-80"
             title="Панорама Кедрового квартала"
           >
-            <span className="font-serif text-[15px] font-medium tracking-[0.13em] text-[#EFECE6]">
+            <span className="whitespace-nowrap font-serif text-[13px] font-medium tracking-[0.08em] text-[#EFECE6] min-[380px]:text-[14px] min-[380px]:tracking-[0.11em]">
               <span>КЕДР</span>
               <span className="mx-1 text-[#C4935F]">×</span>
               <span>ИСКОНИ</span>
             </span>
           </button>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 min-[380px]:gap-1.5">
             {/* Среда Button (Active Season + Time of Day -> Opens AtmosphereDock) */}
             <button
               type="button"
@@ -110,7 +112,7 @@ export function TopBrandBar() {
               }}
               aria-expanded={sunCompassOpen}
               aria-label={`Среда и инсоляция: ${SEASON_LABELS_RU[season]}, ${TIME_OF_DAY_LABELS_RU[timeOfDay]}`}
-              className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] transition-colors ${
+              className={`flex h-8.5 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors min-[380px]:h-9 min-[380px]:gap-1.5 min-[380px]:px-2.5 min-[380px]:text-[11.5px] ${
                 sunCompassOpen
                   ? 'border-[#C4935F]/50 bg-white/[0.1] font-medium text-[#EFECE6]'
                   : 'border-white/[0.08] bg-white/[0.03] text-[#EFECE6]/90 active:bg-white/[0.08]'
@@ -118,7 +120,10 @@ export function TopBrandBar() {
             >
               <SunMedium strokeWidth={1.6} className="h-3.5 w-3.5 shrink-0 text-[#C4935F]" />
               <span className="whitespace-nowrap">
-                {SEASON_LABELS_RU[season]} · {TIME_OF_DAY_LABELS_RU[timeOfDay]}
+                <span className="hidden min-[355px]:inline">
+                  {SEASON_LABELS_RU[season]}&nbsp;·&nbsp;
+                </span>
+                <span>{TIME_OF_DAY_LABELS_RU[timeOfDay]}</span>
               </span>
               <ChevronDown
                 strokeWidth={1.6}
@@ -128,7 +133,7 @@ export function TopBrandBar() {
               />
             </button>
 
-            {/* Sound Icon Button */}
+            {/* Sound Icon Button (34–36px touch target) */}
             <button
               type="button"
               onClick={() => toggleSound()}
@@ -138,7 +143,7 @@ export function TopBrandBar() {
                   ? 'Выключить акустическую атмосферу'
                   : 'Включить акустическую атмосферу'
               }
-              className={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+              className={`flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-md border transition-colors min-[380px]:h-9 min-[380px]:w-9 ${
                 soundEnabled
                   ? 'border-[#C4935F]/45 bg-white/[0.09] text-[#C4935F]'
                   : 'border-white/[0.08] bg-white/[0.03] text-[#8C939B] active:bg-white/[0.08]'
@@ -151,12 +156,12 @@ export function TopBrandBar() {
               )}
             </button>
 
-            {/* Share Icon Button */}
+            {/* Share Icon Button (34–36px touch target, never clipped) */}
             <button
               type="button"
               onClick={handleCopyShareLink}
               aria-label={copied ? 'Ссылка скопирована' : 'Поделиться ссылкой на проект'}
-              className={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+              className={`flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-md border transition-colors min-[380px]:h-9 min-[380px]:w-9 ${
                 copied
                   ? 'border-[#C4935F]/45 bg-white/[0.1] text-[#C4935F]'
                   : 'border-white/[0.08] bg-white/[0.03] text-[#8C939B] active:bg-white/[0.08]'
@@ -171,10 +176,98 @@ export function TopBrandBar() {
           </div>
         </div>
 
-        {/* Row 2 (38px): Horizontally Scrollable Project Navigation Strip */}
+        {/* Row 2 (36px): Fitted 5-Item Project Switcher (hidden on Street Overview where bottom card indexes all plots) */}
+        {!isOverviewActive && (
+          <nav
+            aria-label="Навигация по кварталу и проектам"
+            className="flex h-[36px] items-center justify-between border-t border-white/[0.06] px-1.5 min-[360px]:px-2.5"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                playDraftingTickSound();
+                enterStreetOverview();
+              }}
+              className="relative flex h-full items-center justify-center whitespace-nowrap px-1.5 text-[11.5px] text-[#8C939B] transition-colors active:text-[#EFECE6] min-[360px]:text-[12px]"
+            >
+              <span>Квартал</span>
+            </button>
+
+            {CATALOG_NAV_ITEMS.map((item) => {
+              const isActive = !isCustomActive && selectedHouseId === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    playWoodClickSound();
+                    selectShowcaseHouse(item.id);
+                  }}
+                  className={`relative flex h-full items-center justify-center whitespace-nowrap px-1.5 text-[11.5px] transition-colors min-[360px]:text-[12px] ${
+                    isActive ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B] active:text-[#EFECE6]'
+                  }`}
+                >
+                  <span>{item.labelRu}</span>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-1 bottom-0 h-[1.5px] bg-[#C4935F]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => {
+                playWoodClickSound();
+                enterCustomBuilder();
+              }}
+              className={`relative flex h-full items-center justify-center whitespace-nowrap px-1.5 text-[11.5px] transition-colors min-[360px]:text-[12px] ${
+                isCustomActive
+                  ? 'font-medium text-[#EFECE6]'
+                  : 'text-[#8C939B] active:text-[#EFECE6]'
+              }`}
+            >
+              <span>
+                Свой<span className="hidden min-[360px]:inline">&nbsp;дом</span>
+              </span>
+              {isCustomActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-1 bottom-0 h-[1.5px] bg-[#C4935F]"
+                />
+              )}
+            </button>
+          </nav>
+        )}
+      </div>
+
+      {/* =====================================================================
+          LANDSCAPE MOBILE & TABLET (640px..1023px): Single-Row 46px Header
+          Saves vertical scene height on 708×360 & 844×390 horizontal viewports
+         ===================================================================== */}
+      <div className="hidden h-[46px] items-center justify-between gap-2.5 px-3.5 sm:flex lg:hidden">
+        <button
+          type="button"
+          onClick={() => {
+            playDraftingTickSound();
+            enterStreetOverview();
+          }}
+          className="flex min-h-[36px] shrink-0 items-center text-left transition-opacity active:opacity-80"
+          title="Панорама Кедрового квартала"
+        >
+          <span className="whitespace-nowrap font-serif text-[14.5px] font-medium tracking-[0.11em] text-[#EFECE6]">
+            <span>КЕДР</span>
+            <span className="mx-1 text-[#C4935F]">×</span>
+            <span>ИСКОНИ</span>
+          </span>
+        </button>
+
         <nav
           aria-label="Навигация по кварталу и проектам"
-          className="no-scrollbar flex h-[38px] items-center gap-4 overflow-x-auto border-t border-white/[0.06] px-3.5 sm:gap-6"
+          className="flex h-full min-w-0 items-center gap-3 md:gap-5"
         >
           <button
             type="button"
@@ -182,8 +275,8 @@ export function TopBrandBar() {
               playDraftingTickSound();
               enterStreetOverview();
             }}
-            className={`relative flex h-full shrink-0 items-center whitespace-nowrap text-[12.5px] transition-colors ${
-              isOverviewActive ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B]'
+            className={`relative flex h-full shrink-0 items-center whitespace-nowrap px-1 text-[12px] transition-colors ${
+              isOverviewActive ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B] hover:text-[#EFECE6]'
             }`}
           >
             <span>Квартал</span>
@@ -205,13 +298,13 @@ export function TopBrandBar() {
                   playWoodClickSound();
                   selectShowcaseHouse(item.id);
                 }}
-                className={`relative flex h-full shrink-0 items-center gap-1 whitespace-nowrap text-[12.5px] transition-colors ${
-                  isActive ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B]'
+                className={`relative flex h-full shrink-0 items-center gap-1 whitespace-nowrap px-1 text-[12px] transition-colors ${
+                  isActive ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B] hover:text-[#EFECE6]'
                 }`}
               >
                 <span>{item.labelRu}</span>
                 <span
-                  className={`metric-mono text-[11px] ${
+                  className={`metric-mono hidden text-[10.5px] md:inline ${
                     isActive ? 'text-[#C4935F]' : 'text-[#8C939B]/75'
                   }`}
                 >
@@ -233,11 +326,13 @@ export function TopBrandBar() {
               playWoodClickSound();
               enterCustomBuilder();
             }}
-            className={`relative flex h-full shrink-0 items-center whitespace-nowrap text-[12.5px] transition-colors ${
-              isCustomActive ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B]'
+            className={`relative flex h-full shrink-0 items-center whitespace-nowrap px-1 text-[12px] transition-colors ${
+              isCustomActive
+                ? 'font-medium text-[#EFECE6]'
+                : 'text-[#8C939B] hover:text-[#EFECE6]'
             }`}
           >
-            <span>Свой проект</span>
+            <span>Свой дом</span>
             {isCustomActive && (
               <span
                 aria-hidden="true"
@@ -246,6 +341,73 @@ export function TopBrandBar() {
             )}
           </button>
         </nav>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              playDraftingTickSound();
+              toggleSunCompass();
+            }}
+            aria-expanded={sunCompassOpen}
+            aria-label={`Среда и инсоляция: ${SEASON_LABELS_RU[season]}, ${TIME_OF_DAY_LABELS_RU[timeOfDay]}`}
+            className={`flex h-8.5 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] transition-colors ${
+              sunCompassOpen
+                ? 'border-[#C4935F]/50 bg-white/[0.1] font-medium text-[#EFECE6]'
+                : 'border-white/[0.08] bg-white/[0.03] text-[#EFECE6]/90 hover:bg-white/[0.06]'
+            }`}
+          >
+            <SunMedium strokeWidth={1.6} className="h-3.5 w-3.5 shrink-0 text-[#C4935F]" />
+            <span className="whitespace-nowrap">
+              {SEASON_LABELS_RU[season]}&nbsp;·&nbsp;{TIME_OF_DAY_LABELS_RU[timeOfDay]}
+            </span>
+            <ChevronDown
+              strokeWidth={1.6}
+              className={`h-3 w-3 shrink-0 text-[#8C939B] transition-transform ${
+                sunCompassOpen ? 'rotate-180 text-[#EFECE6]' : ''
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleSound()}
+            aria-pressed={soundEnabled}
+            aria-label={
+              soundEnabled
+                ? 'Выключить акустическую атмосферу'
+                : 'Включить акустическую атмосферу'
+            }
+            className={`flex h-8.5 w-8.5 items-center justify-center rounded-md border transition-colors ${
+              soundEnabled
+                ? 'border-[#C4935F]/45 bg-white/[0.09] text-[#C4935F]'
+                : 'border-white/[0.08] bg-white/[0.03] text-[#8C939B] hover:bg-white/[0.06]'
+            }`}
+          >
+            {soundEnabled ? (
+              <Volume2 strokeWidth={1.6} className="h-3.5 w-3.5" />
+            ) : (
+              <VolumeX strokeWidth={1.6} className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCopyShareLink}
+            aria-label={copied ? 'Ссылка скопирована' : 'Поделиться ссылкой на проект'}
+            className={`flex h-8.5 w-8.5 items-center justify-center rounded-md border transition-colors ${
+              copied
+                ? 'border-[#C4935F]/45 bg-white/[0.1] text-[#C4935F]'
+                : 'border-white/[0.08] bg-white/[0.03] text-[#8C939B] hover:bg-white/[0.06]'
+            }`}
+          >
+            {copied ? (
+              <Check strokeWidth={1.8} className="h-3.5 w-3.5" />
+            ) : (
+              <Share2 strokeWidth={1.6} className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
       </div>
 
       {/* =====================================================================
@@ -267,14 +429,14 @@ export function TopBrandBar() {
             <span className="mx-1.5 text-[#C4935F]">×</span>
             <span>ИСКОНИ</span>
           </span>
-          <span aria-hidden="true" className="h-3.5 w-px bg-white/14" />
-          <span className="text-[11.5px] text-[#8C939B]">с 1995</span>
+          <span aria-hidden="true" className="hidden h-3.5 w-px bg-white/14 xl:inline-block" />
+          <span className="hidden text-[11.5px] text-[#8C939B] xl:inline">с 1995</span>
         </button>
 
         {/* Center: Typographic Navigation with 1.5px Active Indicator */}
         <nav
           aria-label="Навигация по кварталу и проектам"
-          className="no-scrollbar flex h-full items-center gap-5 overflow-x-auto xl:gap-6"
+          className="no-scrollbar flex h-full items-center gap-3.5 overflow-x-auto xl:gap-6"
         >
           <button
             type="button"
@@ -347,7 +509,8 @@ export function TopBrandBar() {
                 : 'text-[#8C939B] hover:text-[#EFECE6]'
             }`}
           >
-            <span>Индивидуальный проект</span>
+            <span className="xl:hidden">Свой дом</span>
+            <span className="hidden xl:inline">Индивидуальный проект</span>
             {isCustomActive && (
               <span
                 aria-hidden="true"

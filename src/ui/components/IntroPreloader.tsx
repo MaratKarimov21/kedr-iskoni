@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 interface KedrLoadProgressPayload {
   readonly pct?: number;
@@ -9,7 +9,6 @@ interface KedrLoadProgressPayload {
 interface KedrPreloaderWindow {
   __kedrBootStartMs?: number;
   __kedrLoadProgress?: KedrLoadProgressPayload;
-  __kedrSceneReady?: boolean;
 }
 
 function resolveArchitecturalStageNote(pct: number, externalLabel?: string): string {
@@ -25,23 +24,12 @@ function resolveArchitecturalStageNote(pct: number, externalLabel?: string): str
   return 'Настройка вечернего света…';
 }
 
-/**
- * Seamless React architectural curtain taking over from `#kedr-boot-preloader`
- * in `index.html` on the exact commit frame with zero jump or flash.
- *
- * Listens to `kedr-load-progress` events and polls `window.__kedrLoadProgress` /
- * `window.__kedrSceneReady` while running a smooth ~1.38s guaranteed fallback curve
- * so the curtain never stalls even if load events fired prior to mount.
- */
+// Advance only on actual material and render milestones. CSS interpolates the bar.
 export function IntroPreloader() {
-  const [pct, setPct] = useState<number>(18);
-  const [externalLabel, setExternalLabel] = useState<string | undefined>(undefined);
+  const [pct, setPct] = useState(8);
+  const [externalLabel, setExternalLabel] = useState<string>();
   const [isExiting, setIsExiting] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
-
-  const externalPctRef = useRef<number>(0);
-  const externalReadyRef = useRef<boolean>(false);
-  const exitTriggeredRef = useRef<boolean>(false);
 
   const elapsedBootSec = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -66,108 +54,29 @@ export function IntroPreloader() {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    const win = window as unknown as KedrPreloaderWindow;
-
-    const syncFromPayload = (payload?: KedrLoadProgressPayload) => {
-      if (!payload) {
-        return;
-      }
-      if (typeof payload.pct === 'number' && Number.isFinite(payload.pct)) {
-        externalPctRef.current = Math.max(
-          externalPctRef.current,
-          Math.min(100, Math.max(0, payload.pct)),
-        );
-      }
-      if (typeof payload.label === 'string' && payload.label.trim().length > 0) {
-        setExternalLabel(payload.label.trim());
-      }
-      if (payload.ready === true || (typeof payload.pct === 'number' && payload.pct >= 100)) {
-        externalReadyRef.current = true;
-      }
-    };
-
-    syncFromPayload(win.__kedrLoadProgress);
-    if (win.__kedrSceneReady === true) {
-      externalReadyRef.current = true;
-    }
-
-    const handleProgressEvent = (event: Event) => {
-      const custom = event as CustomEvent<KedrLoadProgressPayload | undefined>;
-      syncFromPayload(custom.detail ?? win.__kedrLoadProgress);
-    };
-
-    window.addEventListener('kedr-load-progress', handleProgressEvent);
-
-    const mountTime = performance.now();
-    const FALLBACK_DURATION_MS = 1360;
-    const MIN_CURTAIN_MS = 780;
-
-    let currentDisplayPct = 18;
-    let rafId = 0;
-    let exitTimer: ReturnType<typeof setTimeout> | null = null;
-    let lastFrameTime = mountTime;
-
-    const tick = (now: number) => {
-      const dt = Math.min(80, Math.max(1, now - lastFrameTime));
-      lastFrameTime = now;
-
-      syncFromPayload(win.__kedrLoadProgress);
-      if (win.__kedrSceneReady === true) {
-        externalReadyRef.current = true;
-      }
-
-      const elapsedMs = now - mountTime;
-      const t = Math.min(1, Math.max(0, elapsedMs / FALLBACK_DURATION_MS));
-      // Smooth cubic ease-out fallback reaching 100% in ~1.36s unconditionally
-      const easedT = 1 - Math.pow(1 - t, 2.4);
-      const fallbackPct = 18 + easedT * 82;
-
-      const minHoldSatisfied = elapsedMs >= MIN_CURTAIN_MS;
-      let targetPct = Math.max(fallbackPct, externalPctRef.current);
-
-      if (externalReadyRef.current && minHoldSatisfied) {
-        targetPct = 100;
-      } else if (!minHoldSatisfied) {
-        targetPct = Math.min(94, targetPct);
-      }
-
-      const smoothing = targetPct >= 99.5 ? 0.24 : 0.16;
-      const factor = 1 - Math.pow(1 - smoothing, dt / 16.67);
-      currentDisplayPct += (targetPct - currentDisplayPct) * factor;
-
-      if (targetPct >= 99.5 && currentDisplayPct >= 98.4) {
-        currentDisplayPct = 100;
-      }
-
-      setPct(currentDisplayPct);
-
-      if (currentDisplayPct >= 99.9 && !exitTriggeredRef.current) {
-        exitTriggeredRef.current = true;
+    const win = window as KedrPreloaderWindow;
+    const sync = (payload?: KedrLoadProgressPayload) => {
+      if (!payload) return;
+      if (payload.label) setExternalLabel(payload.label);
+      if (payload.ready) {
         setPct(100);
         setIsExiting(true);
-        exitTimer = setTimeout(() => {
-          setIsDismissed(true);
-        }, 740);
-        return;
-      }
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-
-    return () => {
-      window.removeEventListener('kedr-load-progress', handleProgressEvent);
-      window.cancelAnimationFrame(rafId);
-      if (exitTimer !== null) {
-        clearTimeout(exitTimer);
+      } else if (typeof payload.pct === 'number' && Number.isFinite(payload.pct)) {
+        const next = Math.min(99, payload.pct);
+        setPct((prev) => Math.max(prev, next));
       }
     };
+    const onProgress = (event: Event) => sync((event as CustomEvent<KedrLoadProgressPayload>).detail);
+    window.addEventListener('kedr-load-progress', onProgress);
+    sync(win.__kedrLoadProgress);
+    return () => window.removeEventListener('kedr-load-progress', onProgress);
   }, []);
+
+  useEffect(() => {
+    if (!isExiting) return;
+    const timeout = window.setTimeout(() => setIsDismissed(true), 740);
+    return () => window.clearTimeout(timeout);
+  }, [isExiting]);
 
   if (isDismissed) {
     return null;
@@ -339,7 +248,7 @@ export function IntroPreloader() {
           className="mt-6 h-px w-[236px] max-w-[74vw] overflow-hidden bg-white/[0.09]"
         >
           <div
-            className="h-full bg-[#C4935F] transition-[width] duration-100 ease-out"
+            className="h-full bg-[#C4935F] transition-[width] duration-300 ease-out"
             style={{ width: `${roundedPct}%` }}
           />
         </div>

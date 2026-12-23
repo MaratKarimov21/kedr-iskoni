@@ -9,25 +9,42 @@ import type {
 } from '@/contracts';
 import { formatRub } from '@/domain/pricing';
 
-/** Formats rubles into compact millions: `5 700 000` -> `5,70 млн ₽`, `9 425 000` -> `9,43 млн ₽`. */
-export function formatMillionsRu(rub: number): string {
-  if (!Number.isFinite(rub)) {
-    return '0,00 млн ₽';
-  }
-  const millionsRounded = Math.round(rub / 10_000) / 100;
-  return `${millionsRounded.toFixed(2).replace('.', ',')} млн ₽`;
+/** Replaces regular spaces with non-breaking spaces (`\u00A0`) so numbers and units never split across lines. */
+export function toNbsp(text: string): string {
+  return text.replace(/ /g, '\u00A0');
 }
 
-/** Formats signed ruble deltas (`+450 000 ₽`, `−210 000 ₽`, `0 ₽`). */
+/** Formats rubles with non-breaking thousand separators and currency symbol (`11\u00A0700\u00A0000\u00A0₽`). */
+export function formatRubNbsp(amount: number): string {
+  return toNbsp(formatRub(amount));
+}
+
+/** Keeps architectural dimensions (`8,4 × 9,6 м`) together without orphan `×` or `м` wraps. */
+export function formatDimensionsNbsp(dimensionsLabelRu: string): string {
+  return dimensionsLabelRu
+    .replace(/\s*[×xX]\s*/g, '\u00A0×\u00A0')
+    .replace(/\s+м\b/g, '\u00A0м');
+}
+
+/** Formats rubles into compact millions with non-breaking spaces: `5 700 000` -> `5,70\u00A0млн\u00A0₽`. */
+export function formatMillionsRu(rub: number): string {
+  if (!Number.isFinite(rub)) {
+    return '0,00\u00A0млн\u00A0₽';
+  }
+  const millionsRounded = Math.round(rub / 10_000) / 100;
+  return `${millionsRounded.toFixed(2).replace('.', ',')}\u00A0млн\u00A0₽`;
+}
+
+/** Formats signed ruble deltas with non-breaking spaces (`+450\u00A0000\u00A0₽`, `−210\u00A0000\u00A0₽`, `0\u00A0₽`). */
 export function formatSignedRub(deltaRub: number): string {
   const rounded = Math.round(deltaRub);
   if (rounded === 0) {
-    return '0 ₽';
+    return '0\u00A0₽';
   }
   if (rounded > 0) {
-    return `+${formatRub(rounded)}`;
+    return `+${formatRubNbsp(rounded)}`;
   }
-  return formatRub(rounded);
+  return formatRubNbsp(rounded);
 }
 
 /** Formats wall price multiplier into a clean tabular delta (`База`, `+28%`, `−14%`). */
@@ -43,10 +60,10 @@ export function formatWallPriceDeltaLabel(
     const absMillions = Math.abs(deltaRub) / 1_000_000;
     const sign = deltaRub > 0 ? '+' : '−';
     if (absMillions >= 1) {
-      return `${sign}${absMillions.toFixed(2).replace('.', ',')} млн`;
+      return `${sign}${absMillions.toFixed(2).replace('.', ',')}\u00A0млн`;
     }
     const thousands = Math.round(Math.abs(deltaRub) / 1000);
-    return `${sign}${thousands} тыс.`;
+    return `${sign}${thousands}\u00A0тыс.`;
   }
   const pct = Math.round((priceMultiplier - 1) * 100);
   return pct > 0 ? `+${pct}%` : `−${Math.abs(pct)}%`;

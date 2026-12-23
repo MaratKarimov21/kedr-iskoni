@@ -1,13 +1,13 @@
 import { useFrame } from '@react-three/fiber';
-import { damp, damp3 } from 'maath/easing';
-import { useEffect, useMemo, useRef } from 'react';
+import type { CameraControlsImpl } from '@react-three/drei';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import {
-  GlobalCameraOcclusionUniforms,
   GlobalSeasonalUniforms,
   patchCameraTreeOcclusion,
   patchSeasonalMaterial,
 } from '../../engine/materials';
+import { treeOpacity } from './treeVisibility';
 import { useSceneStore } from '../../store';
 import { STREET_PLOTS } from './StreetEnvironment';
 
@@ -759,19 +759,81 @@ const CEDAR_INSTANCE_PALETTE = [
   '#263529',
 ] as const;
 
-/**
- * Instanced sculpted Siberian cedars/pines (10 golden-angle drooping bough whorls +
- * continuous connected tapered leader spire, full-height 9.75m furrowed bark trunk,
- * vertex AO, per-instance color variation) and multi-trunk silver birches (26 airy
- * fluttering foliage clusters with rich autumn gold/amber/russet tones) driven by GPU
- * smooth vertex-shader maquette tuck occlusion (zero checkerboard holes!).
- */
+const streetPivots = STREET_PLOTS.slice(0, 3).map(({ position }) => new THREE.Vector3(position[0], 2.5, position[2]));
+
+// The first count entries in each instanced buffer are visible to the eye.
+// Keep culled trees at the end so sunlight still casts their full shadows.
+function prepareForest(
+  trees: readonly TreePlacement[], trunk: THREE.InstancedMesh, crown: THREE.InstancedMesh,
+  cedar: boolean,
+) {
+  const opacity = new THREE.InstancedBufferAttribute(new Float32Array(trees.length), 1);
+  const seeds = crown.geometry.getAttribute('aTreeSeed');
+  trunk.geometry.setAttribute('aTreeOpacity', opacity);
+  crown.geometry.setAttribute('aTreeOpacity', opacity);
+  const dummy = new THREE.Object3D();
+  const records = trees.map((tree, i) => {
+    const { x, z, seed, rotY, scale } = tree;
+    dummy.position.set(x, 0, z);
+    dummy.rotation.set(0, rotY, 0);
+    if (cedar) dummy.scale.set(
+      scale * (0.94 + seed * 0.12), scale * (0.94 + seed * 0.18), scale * (1.06 - seed * 0.12),
+    );
+    else dummy.scale.setScalar(scale);
+    dummy.updateMatrix();
+    const height = (cedar ? 10 : 9) * dummy.scale.y;
+    const radius = (cedar ? 3.6 : 3.2) * scale;
+    const center = new THREE.Vector3(x, height / 2, z);
+    const sphere = new THREE.Sphere(center, Math.hypot(height / 2, radius));
+    const color = new THREE.Color(CEDAR_INSTANCE_PALETTE[i % CEDAR_INSTANCE_PALETTE.length]);
+    color.offsetHSL((seed - 0.5) * 0.025, (seed - 0.5) * 0.06, (seed - 0.5) * 0.04);
+    return { tree, height, radius, sphere, matrix: dummy.matrix.clone(), color, alpha: 1, distance: 0 };
+  });
+  let count = 0;
+  for (const mesh of [trunk, crown]) {
+    mesh.onBeforeShadow = () => { mesh.count = trees.length; };
+    mesh.onAfterShadow = () => { mesh.count = count; };
+  }
+  return (frustum: THREE.Frustum, eye: THREE.Vector3, pivot: THREE.Vector3, radius: number, street: boolean) => {
+    for (const entry of records) {
+      const { x, z } = entry.tree;
+      entry.alpha = frustum.intersectsSphere(entry.sphere)
+        ? treeOpacity(x, z, entry.radius, entry.height, eye, pivot, radius) : 0;
+      if (street) {
+        for (const plot of streetPivots) {
+          if (!entry.alpha) break;
+          entry.alpha = Math.min(entry.alpha, treeOpacity(x, z, entry.radius, entry.height, eye, plot, 7.8));
+        }
+      }
+      entry.distance = entry.sphere.center.distanceToSquared(eye);
+    }
+    // Back to front for blending. Fully hidden instances remain shadow casters.
+    records.sort((a, b) => Number(b.alpha > 0) - Number(a.alpha > 0) || b.distance - a.distance);
+    count = 0;
+    for (let i = 0; i < records.length; i++) {
+      const { matrix, color, alpha, tree } = records[i];
+      if (alpha > 0) count++;
+      trunk.setMatrixAt(i, matrix);
+      crown.setMatrixAt(i, matrix);
+      if (cedar) crown.setColorAt(i, color);
+      if (seeds) seeds.setX(i, tree.seed);
+      opacity.setX(i, alpha);
+    }
+    for (const mesh of [trunk, crown]) {
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    if (crown.instanceColor) crown.instanceColor.needsUpdate = true;
+    if (seeds) seeds.needsUpdate = true;
+    opacity.needsUpdate = true;
+  };
+}
+
 export function SeasonalFoliage() {
   const cedarCrownRef = useRef<THREE.InstancedMesh>(null);
   const cedarTrunkRef = useRef<THREE.InstancedMesh>(null);
   const birchTrunkRef = useRef<THREE.InstancedMesh>(null);
   const birchCanopyRef = useRef<THREE.InstancedMesh>(null);
-  const targetFocusVecRef = useRef(new THREE.Vector3(0, 2.5, -15.5));
 
   const { cedars, birches } = useMemo(() => generateVillageForestPlacements(), []);
 
@@ -802,7 +864,7 @@ export function SeasonalFoliage() {
     });
     patchSeasonalMaterial(mat, {
       allowSnow: true,
-      snowStrength: 0.78,
+      snowStrength: 0.58,
       allowWetness: true,
     });
     return patchCameraTreeOcclusion(mat);
@@ -933,85 +995,34 @@ export function SeasonalFoliage() {
     return patchCameraTreeOcclusion(mat);
   }, []);
 
-  // Drive GPU camera-occlusion uniforms every frame with zero React renders & zero CPU tree loops
-  useFrame(({ camera }, delta) => {
-    const dt = Math.min(Math.max(delta, 0), 0.1);
-    const state = useSceneStore.getState();
+  const forest = useRef<ReturnType<typeof prepareForest>[]>([]);
+  const view = useMemo(() => ({
+    pivot: new THREE.Vector3(), frustum: new THREE.Frustum(), projection: new THREE.Matrix4(),
+    previous: new THREE.Matrix4(), radius: 0,
+  }), []);
+  useLayoutEffect(() => {
+    forest.current = [
+      prepareForest(cedars, cedarTrunkRef.current!, cedarCrownRef.current!, true),
+      prepareForest(birches, birchTrunkRef.current!, birchCanopyRef.current!, false),
+    ];
+    view.radius = 0;
+  }, [cedars, birches, view]);
 
-    GlobalCameraOcclusionUniforms.uCamPos.value.copy(camera.position);
-
-    let targetActive = 0.0;
-    const focusVec = targetFocusVecRef.current;
-
-    if (
-      state.mode === 'HOUSE_EXTERIOR' ||
-      state.mode === 'HOUSE_FLOORPLAN_F1' ||
-      state.mode === 'HOUSE_FLOORPLAN_F2'
-    ) {
-      const plot =
-        STREET_PLOTS.find((p) => p.houseId === state.selectedHouseId) ?? STREET_PLOTS[1]!;
-      focusVec.set(plot.position[0], 2.4, plot.position[2]);
-      targetActive = 1.0;
-    } else if (
-      state.mode === 'CUSTOM_PLOT_BUILDER' ||
-      state.mode === 'CUSTOM_PLOT_FLOORPLAN_F1' ||
-      state.mode === 'CUSTOM_PLOT_FLOORPLAN_F2'
-    ) {
-      const plot4 = STREET_PLOTS[3]!;
-      focusVec.set(plot4.position[0], 2.4, plot4.position[2]);
-      targetActive = 1.0;
-    }
-
-    damp3(GlobalCameraOcclusionUniforms.uFocusPos.value, focusVec, 0.16, dt);
-    damp(GlobalCameraOcclusionUniforms.uFocusActive, 'value', targetActive, 0.18, dt);
+  useFrame(({ camera, controls }) => {
+    camera.updateMatrixWorld();
+    view.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const orbit = controls as CameraControlsImpl | null;
+    if (!orbit) return;
+    orbit.getTarget(view.pivot, false);
+    const distance = camera.position.distanceTo(view.pivot);
+    const street = useSceneStore.getState().mode === 'STREET_OVERVIEW';
+    const radius = street ? 9 : THREE.MathUtils.clamp(distance * 0.33, 7.7, 12);
+    if (view.radius === radius && view.projection.equals(view.previous)) return;
+    view.previous.copy(view.projection);
+    view.radius = radius;
+    view.frustum.setFromProjectionMatrix(view.projection);
+    for (const update of forest.current) update(view.frustum, camera.position, view.pivot, radius, street);
   });
-
-  // Populate instance transform matrices & per-instance organic foliage colors once at mount
-  useEffect(() => {
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-
-    if (cedarCrownRef.current && cedarTrunkRef.current) {
-      for (let i = 0; i < cedars.length; i++) {
-        const t = cedars[i]!;
-        dummy.position.set(t.x, 0, t.z);
-        dummy.rotation.set(0, t.rotY, 0);
-        dummy.scale.set(
-          t.scale * (0.94 + t.seed * 0.12),
-          t.scale * (0.94 + t.seed * 0.18),
-          t.scale * (0.94 + (1 - t.seed) * 0.12),
-        );
-        dummy.updateMatrix();
-        cedarCrownRef.current.setMatrixAt(i, dummy.matrix);
-        cedarTrunkRef.current.setMatrixAt(i, dummy.matrix);
-
-        const hex = CEDAR_INSTANCE_PALETTE[i % CEDAR_INSTANCE_PALETTE.length]!;
-        color.set(hex);
-        // Subtle per-tree luminance & warm-pine tint jitter
-        color.offsetHSL((t.seed - 0.5) * 0.025, (t.seed - 0.5) * 0.06, (t.seed - 0.5) * 0.04);
-        cedarCrownRef.current.setColorAt(i, color);
-      }
-      cedarCrownRef.current.instanceMatrix.needsUpdate = true;
-      cedarTrunkRef.current.instanceMatrix.needsUpdate = true;
-      if (cedarCrownRef.current.instanceColor) {
-        cedarCrownRef.current.instanceColor.needsUpdate = true;
-      }
-    }
-
-    if (birchTrunkRef.current && birchCanopyRef.current) {
-      for (let i = 0; i < birches.length; i++) {
-        const b = birches[i]!;
-        dummy.position.set(b.x, 0, b.z);
-        dummy.rotation.set(0, b.rotY, 0);
-        dummy.scale.setScalar(b.scale);
-        dummy.updateMatrix();
-        birchTrunkRef.current.setMatrixAt(i, dummy.matrix);
-        birchCanopyRef.current.setMatrixAt(i, dummy.matrix);
-      }
-      birchTrunkRef.current.instanceMatrix.needsUpdate = true;
-      birchCanopyRef.current.instanceMatrix.needsUpdate = true;
-    }
-  }, [cedars, birches]);
 
   useEffect(() => {
     return () => {
@@ -1045,6 +1056,7 @@ export function SeasonalFoliage() {
       <instancedMesh
         ref={cedarTrunkRef}
         args={[cedarTrunkGeo, cedarTrunkMat, cedars.length]}
+        renderOrder={3}
         frustumCulled={false}
         castShadow
         receiveShadow
@@ -1052,6 +1064,7 @@ export function SeasonalFoliage() {
       <instancedMesh
         ref={cedarCrownRef}
         args={[cedarCrownGeo, cedarCrownMat, cedars.length]}
+        renderOrder={3}
         frustumCulled={false}
         castShadow
         receiveShadow
@@ -1061,6 +1074,7 @@ export function SeasonalFoliage() {
       <instancedMesh
         ref={birchTrunkRef}
         args={[birchTrunkGeo, birchTrunkMat, birches.length]}
+        renderOrder={3}
         frustumCulled={false}
         castShadow
         receiveShadow
@@ -1068,6 +1082,7 @@ export function SeasonalFoliage() {
       <instancedMesh
         ref={birchCanopyRef}
         args={[birchCanopyGeo, birchCanopyMat, birches.length]}
+        renderOrder={3}
         frustumCulled={false}
         castShadow
         receiveShadow

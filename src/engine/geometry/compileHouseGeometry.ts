@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import type {
   CompileHouseOptions,
   CompiledHouseAssembly,
+  FloorSpec,
   HouseBlueprint,
   HouseMaterialRole,
   HouseVisualConfig,
+  Vec2,
 } from '@/contracts';
 import {
   createAssemblyDepthMaterial,
@@ -12,11 +14,69 @@ import {
 } from './assemblyShaderHook';
 import { createDefaultHouseMaterialProvider } from './defaultMaterialProvider';
 import { buildFoundationAssembly } from './foundationMesher';
-import { MeshBatcher } from './geometryUtils';
+import {
+  MeshBatcher,
+  offsetPolygonXZ,
+  pointInPolygonXZ,
+  polygonSignedAreaUV,
+} from './geometryUtils';
 import { buildFloorInterior, buildInteriorLights } from './interiorMesher';
 import { buildFloorOpeningsAndTrim } from './openingMesher';
 import { buildRoofAssembly } from './roofMesher';
 import { buildFloorWalls } from './wallMesher';
+
+function minDistanceToRingEdges(px: number, pz: number, ring: readonly Vec2[]): number {
+  let minD = Infinity;
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % n]!;
+    const vx = b[0] - a[0];
+    const vz = b[1] - a[1];
+    const lenSq = vx * vx + vz * vz;
+    const t =
+      lenSq > 1e-10 ? Math.max(0, Math.min(1, ((px - a[0]) * vx + (pz - a[1]) * vz) / lenSq)) : 0;
+    const d = Math.hypot(px - (a[0] + t * vx), pz - (a[1] + t * vz));
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+/**
+ * Safely insets `floor.slabPolygon` before invoking `buildFloorInterior` so structural slab
+ * perimeter rims sit ~80mm behind exterior timber/CLT wall faces and plinth stone socles
+ * (eliminating mobile 16-bit depth-buffer Z-fighting bands on 2-story facades & foundations)
+ * while strictly enclosing all `voidCutouts` with clearance.
+ */
+function createRecessedSlabFloor(floor: FloorSpec): FloorSpec {
+  if (floor.slabPolygon.length < 3) {
+    return floor;
+  }
+  const cutouts = floor.voidCutouts ?? [];
+  for (const extraInset of [-0.068, -0.042]) {
+    const candidate = offsetPolygonXZ(floor.slabPolygon, extraInset);
+    if (candidate.length < 3 || Math.abs(polygonSignedAreaUV(candidate)) < 0.5) {
+      continue;
+    }
+    let clearsAllVoids = true;
+    for (const hole of cutouts) {
+      for (const pt of hole) {
+        if (
+          !pointInPolygonXZ(pt[0], pt[1], candidate, 0) ||
+          minDistanceToRingEdges(pt[0], pt[1], candidate) < 0.025
+        ) {
+          clearsAllVoids = false;
+          break;
+        }
+      }
+      if (!clearsAllVoids) break;
+    }
+    if (clearsAllVoids) {
+      return { ...floor, slabPolygon: candidate };
+    }
+  }
+  return floor;
+}
 
 /**
  * High-precision, zero-CSG parametric 3D compiler translating a `HouseBlueprint`
@@ -146,7 +206,7 @@ export function compileHouseGeometry(
       gableUpperBatcher: targetGableBatcher,
     });
 
-    buildFloorInterior(floorBatcher, floor, blueprint.roof);
+    buildFloorInterior(floorBatcher, createRecessedSlabFloor(floor), blueprint.roof);
   }
 
   ownedGeometries.push(

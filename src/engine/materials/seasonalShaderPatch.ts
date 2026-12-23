@@ -31,23 +31,6 @@ export const GlobalSeasonalUniforms: GlobalSeasonalUniformMap = {
 /** Alias matching `docs/TECHNICAL_ARCHITECTURE.md` Section 5. */
 export const GlobalAtmosphereUniforms = GlobalSeasonalUniforms;
 
-/**
- * Shared live GPU camera-occlusion uniforms driving zero-CPU-cost smooth vertex-shader
- * architectural maquette tuck/scale-down whenever perimeter conifers or birches cross
- * directly in front of the camera lens or sightline to the inspected house / Plot #4.
- */
-export interface GlobalCameraOcclusionUniformMap {
-  readonly uCamPos: { value: THREE.Vector3 };
-  readonly uFocusPos: { value: THREE.Vector3 };
-  readonly uFocusActive: { value: number };
-}
-
-export const GlobalCameraOcclusionUniforms: GlobalCameraOcclusionUniformMap = {
-  uCamPos: { value: new THREE.Vector3(-11.5, 12.6, 31.5) },
-  uFocusPos: { value: new THREE.Vector3(0, 2.5, -15.5) },
-  uFocusActive: { value: 0.0 },
-};
-
 interface SeasonalTargets {
   readonly snowAmount: number;
   readonly wetness: number;
@@ -280,6 +263,7 @@ float kedrComputeSnowMask( vec3 worldPos, vec3 worldNormal ) {
     return 0.0;
   }
   float upDot = clamp( normalize( worldNormal ).y, 0.0, 1.0 );
+  if ( upDot < 0.18 ) return 0.0;
   float drift = kedrFbm2D( worldPos.xz * 0.42 ) * 0.66 + kedrNoise2D( worldPos.xz * 1.95 ) * 0.34;
 
   // Physical ridge-downward melt: elevated roof ridges (Y ~ 5..9m) melt first as uSnowAmount -> 0
@@ -293,7 +277,7 @@ float kedrComputeSnowMask( vec3 worldPos, vec3 worldNormal ) {
     slopePotential * ( 0.72 + drift * 0.38 )
   );
 
-  return clamp( rawCover * uKedrSnowStrength * smoothstep( 0.008, 0.15, uSnowAmount ), 0.0, 1.0 );
+  return clamp( slopePotential * rawCover * uKedrSnowStrength * smoothstep( 0.008, 0.15, uSnowAmount ), 0.0, 1.0 );
 }
 `;
 
@@ -468,22 +452,18 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
         frag = frag.replace(
           '#include <emissivemap_fragment>',
           /* glsl */ `#include <emissivemap_fragment>
-          if ( kedrSnowMask > 0.12 ) {
-            vec2 crystalCell = floor( vKedrWorldPos.xz * 48.0 + vKedrWorldPos.y * 23.0 );
-            float crystalSeed = kedrHash21( crystalCell );
-            if ( crystalSeed > 0.965 ) {
-              float viewGlint = fract( crystalSeed * 97.31 + dot( normalize( vViewPosition ), vec3( 1.7, 2.3, 1.9 ) ) * 2.4 );
-              float sparkle = smoothstep( 0.91, 0.995, viewGlint );
-              // Warm 2700K lantern glint mixed with crisp ice reflection
-              vec3 sparkleTint = mix( vec3( 0.76, 0.86, 1.0 ), vec3( 1.0, 0.80, 0.52 ), clamp( uInteriorGlow, 0.0, 1.0 ) );
-              totalEmissiveRadiance += sparkleTint * sparkle * kedrSnowMask * ( 0.35 + 0.65 * uInteriorGlow );
-            }
+          // Derivatives require uniform control flow, especially on mobile GPUs.
+          vec2 crystalUv = vKedrWorldPos.xz * 16.0;
+          float footprint = max( fwidth( crystalUv.x ), fwidth( crystalUv.y ) );
+          if ( kedrSnowMask > 0.12 && footprint < 0.72 ) {
+            float glint = smoothstep( 0.80, 1.0, kedrNoise2D( crystalUv ) );
+            totalEmissiveRadiance += vec3( 0.14, 0.16, 0.2 ) * glint * kedrSnowMask * (1.0 - smoothstep( 0.18, 0.72, footprint ));
           }
 
           if ( uKedrAllowScanner > 0.5 && uScannerWaveY > -1.0 && uScannerWaveY < 11.0 ) {
             float waveDelta = uScannerWaveY - vKedrWorldPos.y;
             float laserCore = exp( -abs( waveDelta ) * 22.0 );
-            float trailingWash = smoothstep( 0.95, 0.0, waveDelta ) * step( 0.0, waveDelta ) * 0.20;
+            float trailingWash = (1.0 - smoothstep( 0.0, 0.95, waveDelta )) * step( 0.0, waveDelta ) * 0.20;
             vec3 cedarLaserAmber = vec3( 0.93, 0.663, 0.345 );
             totalEmissiveRadiance += cedarLaserAmber * ( laserCore * 1.65 + trailingWash );
           }`,
@@ -498,103 +478,26 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
   return material;
 }
 
-const TREE_OCCLUSION_VERTEX_HEADER = /* glsl */ `
-uniform vec3 uCamPos;
-uniform vec3 uFocusPos;
-uniform float uFocusActive;
-`;
-
-const TREE_OCCLUSION_VERTEX_BODY = /* glsl */ `
-{
-  vec3 kedrInstOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
-  #ifdef USE_INSTANCING
-    kedrInstOrigin = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
-  #endif
-
-  vec2 kedrTreeXZ = kedrInstOrigin.xz;
-  vec2 kedrCamXZ = uCamPos.xz;
-  vec2 kedrFocusXZ = uFocusPos.xz;
-
-  // 1. Tight camera lens proximity clearance (dCam < 5.2m)
-  float kedrDCam = length( kedrTreeXZ - kedrCamXZ );
-  float kedrProxBlock = 1.0 - smoothstep( 2.0, 5.2, kedrDCam );
-
-  // 2. Tight surgical sightline cone between camera and active house (t in [0.10, 0.78], perpDist < 4.8m)
-  float kedrRayBlock = 0.0;
-  if ( uFocusActive > 0.01 ) {
-    vec2 kedrSeg = kedrFocusXZ - kedrCamXZ;
-    float kedrSegLen = max( length( kedrSeg ), 0.001 );
-    vec2 kedrSegDir = kedrSeg / kedrSegLen;
-    vec2 kedrToTree = kedrTreeXZ - kedrCamXZ;
-    float kedrProj = dot( kedrToTree, kedrSegDir );
-    float kedrT = kedrProj / kedrSegLen;
-
-    float kedrAlongMask = smoothstep( 0.06, 0.14, kedrT ) * ( 1.0 - smoothstep( 0.72, 0.82, kedrT ) );
-    float kedrClampedProj = clamp( kedrProj, kedrSegLen * 0.10, kedrSegLen * 0.78 );
-    float kedrPerpDist = length( kedrToTree - kedrSegDir * kedrClampedProj );
-    kedrRayBlock = kedrAlongMask * ( 1.0 - smoothstep( 1.9, 4.8, kedrPerpDist ) ) * uFocusActive;
-  }
-
-  float kedrVis = clamp( 1.0 - max( kedrProxBlock, kedrRayBlock ), 0.0, 1.0 );
-  float kedrSmoothVis = kedrVis * kedrVis * ( 3.0 - 2.0 * kedrVis );
-
-  // Architectural maquette smooth tuck toward ground root (0, 0, 0) — zero checkerboard discard!
-  if ( kedrSmoothVis < 0.05 ) {
-    transformed *= 0.0;
-  } else if ( kedrSmoothVis < 0.999 ) {
-    transformed.xz *= mix( 0.08, 1.0, kedrSmoothVis );
-    transformed.y *= kedrSmoothVis;
-  }
-}
-`;
-
-/**
- * Patches instanced tree materials (trunks & crowns) with a GPU-only smooth vertex-shader
- * architectural maquette tuck/scale-down whenever a tree enters the camera lens proximity
- * (`dCam < 5.2m`) or crosses directly along the sightline to the inspected house (`perpDist < 4.8m`,
- * `t ∈ [0.10, 0.78]`). Zero screen-space checkerboard discard, zero alpha-sort artifacts,
- * zero per-frame CPU tree iteration, and composable with `patchSeasonalMaterial`.
- */
+/** Fade whole instanced trees, including their trunks, without deforming
+ * geometry, dithering pixels or changing the sun's shadow map. */
 export function patchCameraTreeOcclusion<T extends THREE.Material>(material: T): T {
-  const userData = material.userData as { __kedrTreeOccPatched?: boolean };
-  if (userData.__kedrTreeOccPatched) {
-    return material;
-  }
-  userData.__kedrTreeOccPatched = true;
-
-  const prevOnBeforeCompile = material.onBeforeCompile;
-  const prevCacheKey = material.customProgramCacheKey
-    ? material.customProgramCacheKey.bind(material)
-    : null;
-
-  material.customProgramCacheKey = function treeOccCacheKey(): string {
-    const base = prevCacheKey ? prevCacheKey() : '';
-    return `${base}|kedr-tree-occ-v2`;
+  const prev = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.transparent = true;
+  material.customProgramCacheKey = () => key + '|kedr-tree-alpha';
+  material.onBeforeCompile = function (shader, renderer) {
+    prev.call(material, shader, renderer);
+    shader.vertexShader = `attribute float aTreeOpacity;
+varying float vTreeOpacity;
+${shader.vertexShader}`.replace('#include <project_vertex>', `
+      vTreeOpacity = aTreeOpacity;
+      #include <project_vertex>
+    `);
+    shader.fragmentShader = `varying float vTreeOpacity;
+${shader.fragmentShader}`.replace('#include <opaque_fragment>', `
+      diffuseColor.a *= vTreeOpacity;
+      #include <opaque_fragment>
+    `);
   };
-
-  material.onBeforeCompile = function treeOccOnBeforeCompile(
-    shader: THREE.WebGLProgramParametersWithUniforms,
-    renderer: THREE.WebGLRenderer,
-  ): void {
-    if (prevOnBeforeCompile) {
-      prevOnBeforeCompile.call(material, shader, renderer);
-    }
-
-    shader.uniforms.uCamPos = GlobalCameraOcclusionUniforms.uCamPos;
-    shader.uniforms.uFocusPos = GlobalCameraOcclusionUniforms.uFocusPos;
-    shader.uniforms.uFocusActive = GlobalCameraOcclusionUniforms.uFocusActive;
-
-    if (
-      shader.vertexShader.includes('#include <project_vertex>') &&
-      !shader.vertexShader.includes('kedrSmoothVis')
-    ) {
-      shader.vertexShader = `${TREE_OCCLUSION_VERTEX_HEADER}\n${shader.vertexShader}`.replace(
-        '#include <project_vertex>',
-        `${TREE_OCCLUSION_VERTEX_BODY}\n#include <project_vertex>`,
-      );
-    }
-  };
-
-  material.needsUpdate = true;
   return material;
 }

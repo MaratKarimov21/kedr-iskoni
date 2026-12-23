@@ -1,3 +1,4 @@
+import { usePlotVisibility } from '../camera/usePlotVisibility';
 import { Line } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
@@ -134,7 +135,7 @@ export function CustomPlotHouse() {
     }
   }, []);
 
-  useFrame((_, delta) => {
+  useFrame(({ gl }, delta) => {
     const dt = Math.min(Math.max(delta, 0), 0.1);
     const state = useSceneStore.getState();
 
@@ -200,6 +201,7 @@ export function CustomPlotHouse() {
     externalAssemblyRef.current = effectiveUniformValue;
 
     if (compiledRef.current) {
+      if (compiledRef.current.assemblyUniform.value !== effectiveUniformValue) gl.shadowMap.needsUpdate = true;
       compiledRef.current.assemblyUniform.value = effectiveUniformValue;
     }
 
@@ -235,7 +237,9 @@ export function CustomPlotHouse() {
 
   const showGhostFoundation = isUnbuiltGhost && !isFloorplanActive;
 
+  const plotRef = usePlotVisibility(plot);
   const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
+    if (e.pointerType === 'touch') return;
     if (useSceneStore.getState().mode !== 'STREET_OVERVIEW') return;
     e.stopPropagation();
     if (useSceneStore.getState().hoveredHouseId !== 'custom') {
@@ -259,6 +263,7 @@ export function CustomPlotHouse() {
   };
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 5) return;
     if (useSceneStore.getState().mode !== 'STREET_OVERVIEW') return;
     e.stopPropagation();
     if (typeof document !== 'undefined') {
@@ -270,6 +275,7 @@ export function CustomPlotHouse() {
 
   return (
     <group
+      ref={plotRef}
       position={[plot.position[0], plot.position[1], plot.position[2]]}
       rotation={[0, plot.rotationY, 0]}
       name="plot-4-custom-house"

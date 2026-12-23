@@ -13,12 +13,14 @@ import {
   ensurePolygonCCW,
   MeshBatcher,
   offsetPolygonXZ,
+  pointInPolygonXZ,
   polygonCentroid,
 } from './geometryUtils';
 
 /**
  * Compiles Stage 0 foundation plinth/socle, screw piles or monolith slab skirt,
- * terrace substructures, Stage 1 larch terrace decking, and Stage 0 entry steps.
+ * sloped perimeter plinth drip flashing (отлив цоколя), terrace substructures,
+ * Stage 1 larch terrace decking, and Stage 0 entry steps.
  */
 export function buildFoundationAssembly(
   batcher: MeshBatcher,
@@ -30,7 +32,13 @@ export function buildFoundationAssembly(
   const mainPoly = ensurePolygonCCW(foundation.mainFootprint);
 
   if (mainPoly.length >= 3) {
-    emitMainFoundation(batcher, mainPoly, h, config.foundationType);
+    emitMainFoundation(
+      batcher,
+      mainPoly,
+      h,
+      config.foundationType,
+      foundation.terraceFootprints,
+    );
   }
 
   const terrCount = Math.max(1, foundation.terraceFootprints.length);
@@ -38,6 +46,7 @@ export function buildFoundationAssembly(
     emitTerraceFoundationAndDeck(
       batcher,
       terrace,
+      mainPoly,
       0.32 + (idx / terrCount) * 0.32,
       0.45 + (idx / terrCount) * 0.45,
     );
@@ -49,41 +58,175 @@ export function buildFoundationAssembly(
   });
 }
 
+/**
+ * Emits a crisp architectural sloped metal plinth drip flashing (`отлив цоколя`) strictly
+ * around exposed exterior edges of `mainPoly`, skipping edges directly covered by attached
+ * porches/terraces and avoiding any giant flat sheet beneath interior oak floors.
+ */
+function emitPerimeterDripFlashing(
+  batcher: MeshBatcher,
+  mainPoly: readonly Vec2[],
+  terraces: readonly TerraceFootprintSpec[],
+  innerOffset: number,
+  outerOffset: number,
+  yInner: number,
+  yOuter: number,
+  lipDropH: number,
+  stage: number,
+  buildOrder: number,
+  anchor: Vec3,
+): void {
+  const innerRing = offsetPolygonXZ(mainPoly, innerOffset);
+  const outerRing = offsetPolygonXZ(mainPoly, outerOffset);
+  const n = mainPoly.length;
+  if (innerRing.length !== n || outerRing.length !== n || n < 3) {
+    return;
+  }
+
+  const metalBucket = batcher.bucket('gutter_metal');
+  const yLipBot = yOuter - lipDropH;
+
+  for (let i = 0; i < n; i++) {
+    const iNext = (i + 1) % n;
+    const p0 = mainPoly[i]!;
+    const p1 = mainPoly[iNext]!;
+    const ex = p1[0] - p0[0];
+    const ez = p1[1] - p0[1];
+    const edgeLen = Math.hypot(ex, ez);
+    if (edgeLen < 1e-4) continue;
+
+    // Outward normal of CCW ring in (x, -z) is (-ez/len, ex/len)
+    const outX = -ez / edgeLen;
+    const outZ = ex / edgeLen;
+
+    const in0 = innerRing[i]!;
+    const in1 = innerRing[iNext]!;
+    const out0 = outerRing[i]!;
+    const out1 = outerRing[iNext]!;
+
+    // Split edge into sub-segments that are NOT buried beneath an attached terrace/porch deck
+    const steps = Math.max(1, Math.min(24, Math.ceil(edgeLen / 0.5)));
+    let runStart: number | null = null;
+
+    const flushSegment = (t0: number, t1: number): void => {
+      const lerp2 = (a: Vec2, b: Vec2, t: number): Vec2 => [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+      ];
+      const aIn = lerp2(in0, in1, t0);
+      const bIn = lerp2(in0, in1, t1);
+      const aOut = lerp2(out0, out1, t0);
+      const bOut = lerp2(out0, out1, t1);
+      const subLen = (t1 - t0) * edgeLen;
+      if (subLen < 0.04) return;
+
+      // Top sloped water-table surface (CCW looking from +Y -> outward-upward normal)
+      metalBucket.addQuad(
+        [aOut[0], yOuter, aOut[1]],
+        [bOut[0], yOuter, bOut[1]],
+        [bIn[0], yInner, bIn[1]],
+        [aIn[0], yInner, aIn[1]],
+        [0, 0],
+        [subLen, 0],
+        [subLen, outerOffset - innerOffset],
+        [0, outerOffset - innerOffset],
+        stage,
+        buildOrder,
+        anchor,
+      );
+
+      // Vertical front drip nose lip
+      metalBucket.addQuad(
+        [aOut[0], yLipBot, aOut[1]],
+        [bOut[0], yLipBot, bOut[1]],
+        [bOut[0], yOuter, bOut[1]],
+        [aOut[0], yOuter, aOut[1]],
+        [0, 0],
+        [subLen, 0],
+        [subLen, lipDropH],
+        [0, lipDropH],
+        stage,
+        buildOrder,
+        anchor,
+        [outX, 0, outZ],
+      );
+
+      // Underside drip soffit return back to socle
+      metalBucket.addQuad(
+        [aIn[0], yLipBot, aIn[1]],
+        [bIn[0], yLipBot, bIn[1]],
+        [bOut[0], yLipBot, bOut[1]],
+        [aOut[0], yLipBot, aOut[1]],
+        [0, 0],
+        [subLen, 0],
+        [subLen, outerOffset - innerOffset],
+        [0, outerOffset - innerOffset],
+        stage,
+        buildOrder,
+        anchor,
+        [0, -1, 0],
+      );
+    };
+
+    for (let s = 0; s <= steps; s++) {
+      let exposed = false;
+      if (s < steps) {
+        const tMid = (s + 0.5) / steps;
+        const probeX = p0[0] + ex * tMid + outX * 0.1;
+        const probeZ = p0[1] + ez * tMid + outZ * 0.1;
+        exposed = !terraces.some((tf) => pointInPolygonXZ(probeX, probeZ, tf.polygon, 0.01));
+      }
+      if (exposed && runStart === null) {
+        runStart = s / steps;
+      } else if (!exposed && runStart !== null) {
+        flushSegment(runStart, s / steps);
+        runStart = null;
+      }
+    }
+  }
+}
+
 function emitMainFoundation(
   batcher: MeshBatcher,
   mainPoly: readonly Vec2[],
   heightAboveGround: number,
   foundationType: HouseVisualConfig['foundationType'],
+  terraces: readonly TerraceFootprintSpec[],
 ): void {
   const stage = ASSEMBLY_STAGES.FOUNDATION;
   const centroid = polygonCentroid(mainPoly);
   const anchor: Vec3 = [centroid[0], 0, centroid[1]];
   const stoneBucket = batcher.bucket('plinth_stone');
-  // Stop main foundation top 8mm below Floor 1 slab top (`heightAboveGround`) to eliminate coplanar Z-fighting
-  const plinthTopY = Math.max(0.12, heightAboveGround - 0.008);
+  // Keep solid plinth interior cap >= 64mm below Floor 1 finished floor (`heightAboveGround`)
+  // so neither interior floors nor adjacent terrace rim joists ever Z-fight on mobile 16-bit depth!
+  const plinthCoreTopY = Math.max(0.08, heightAboveGround - 0.064);
+  const dripInnerY = Math.max(plinthCoreTopY + 0.02, heightAboveGround - 0.004);
+  const dripOuterY = Math.max(plinthCoreTopY + 0.01, heightAboveGround - 0.022);
 
   if (foundationType === 'pile_grillage') {
-    // Perimeter screw piles + steel mounting heads + continuous stone-clad socle skirt down to ground (-0.12m)
-    const pileRing = offsetPolygonXZ(mainPoly, 0.005);
-    emitPerimeterPiles(
-      batcher,
-      pileRing,
-      -0.18,
-      Math.min(0.18, plinthTopY * 0.42),
-      2.15,
-      0.075,
-      stage,
-      0.08,
-    );
+    // Perimeter screw piles tucked cleanly inside the stone-clad socle skirt (never stabbing
+    // sideways through the stone plinth on exterior views, while visible during Stage 0 assembly!)
+    const pileRing = offsetPolygonXZ(mainPoly, -0.105);
+    if (pileRing.length >= 3) {
+      emitPerimeterPiles(
+        batcher,
+        pileRing,
+        -0.18,
+        Math.min(0.24, plinthCoreTopY - 0.02),
+        2.15,
+        0.062,
+        stage,
+        0.08,
+      );
+    }
 
-    const skirtPoly = offsetPolygonXZ(mainPoly, -0.02);
-    const skirtBottom = -0.12;
-    const skirtTop = Math.max(0.06, plinthTopY - 0.042);
+    // Proud architectural stone-clad socle skirt (+22mm outside wall line -> ~102mm outside recessed Floor 1 slab!)
+    const skirtPoly = offsetPolygonXZ(mainPoly, 0.022);
     stoneBucket.addExtrudedPolygon(
       skirtPoly,
       [],
-      skirtBottom,
-      skirtTop,
+      -0.12,
+      plinthCoreTopY,
       stage,
       0.32,
       stoneBucket,
@@ -91,27 +234,29 @@ function emitMainFoundation(
       anchor,
     );
 
-    // Crisp plinth drip cap & grillage beam top
-    const capPoly = offsetPolygonXZ(mainPoly, 0.025);
-    batcher.bucket('gutter_metal').addExtrudedPolygon(
-      capPoly,
-      [],
-      skirtTop,
-      plinthTopY,
+    // Crisp sloped metal plinth drip flashing around exposed exterior perimeter
+    emitPerimeterDripFlashing(
+      batcher,
+      mainPoly,
+      terraces,
+      -0.015,
+      0.048,
+      dripInnerY,
+      dripOuterY,
+      0.042,
       stage,
       0.48,
-      undefined,
-      undefined,
       anchor,
     );
     return;
   }
 
   if (foundationType === 'monolith_slab') {
-    // Wide architectural monolithic concrete slab with crisp stepped upper reveal
+    // Wide architectural monolithic concrete slab with stepped reveal & 42mm interior floor clearance
     const lowerSlab = offsetPolygonXZ(mainPoly, 0.12);
-    const upperSlab = offsetPolygonXZ(mainPoly, 0.045);
-    const splitY = Math.max(0.08, plinthTopY - 0.055);
+    const upperSlab = offsetPolygonXZ(mainPoly, 0.048);
+    const innerHole = offsetPolygonXZ(mainPoly, -0.04);
+    const splitY = Math.max(0.08, heightAboveGround - 0.072);
 
     stoneBucket.addExtrudedPolygon(
       lowerSlab,
@@ -128,39 +273,53 @@ function emitMainFoundation(
       upperSlab,
       [],
       splitY,
-      plinthTopY,
+      plinthCoreTopY,
       stage,
-      0.42,
+      0.38,
       stoneBucket,
       stoneBucket,
       anchor,
     );
+    if (innerHole.length >= 3) {
+      stoneBucket.addExtrudedPolygon(
+        upperSlab,
+        [innerHole],
+        plinthCoreTopY,
+        dripInnerY,
+        stage,
+        0.46,
+        stoneBucket,
+        stoneBucket,
+        anchor,
+      );
+    }
     return;
   }
 
-  // 'strip' foundation: heavy stone-clad reinforced strip socle + metal flashing drip lip
-  const stripPoly = offsetPolygonXZ(mainPoly, 0.015);
+  // 'strip' foundation: heavy proud stone-clad strip socle (+24mm) + sloped metal drip flashing
+  const stripPoly = offsetPolygonXZ(mainPoly, 0.024);
   stoneBucket.addExtrudedPolygon(
     stripPoly,
     [],
     -0.18,
-    plinthTopY - 0.035,
+    plinthCoreTopY,
     stage,
     0.25,
     stoneBucket,
     stoneBucket,
     anchor,
   );
-  const flashingPoly = offsetPolygonXZ(mainPoly, 0.045);
-  batcher.bucket('gutter_metal').addExtrudedPolygon(
-    flashingPoly,
-    [],
-    plinthTopY - 0.035,
-    plinthTopY,
+  emitPerimeterDripFlashing(
+    batcher,
+    mainPoly,
+    terraces,
+    -0.015,
+    0.054,
+    dripInnerY,
+    dripOuterY,
+    0.042,
     stage,
     0.46,
-    undefined,
-    undefined,
     anchor,
   );
 }
@@ -196,9 +355,9 @@ function emitPerimeterPiles(
     // Square steel pile head plate
     metalBucket.addBox(
       [x, yTop + 0.014, z],
-      radius * 2.5,
+      radius * 2.4,
       0.028,
-      radius * 2.5,
+      radius * 2.4,
       stage,
       buildOrder + orderOffset,
       0,
@@ -221,6 +380,7 @@ function emitPerimeterPiles(
 function emitTerraceFoundationAndDeck(
   batcher: MeshBatcher,
   terrace: TerraceFootprintSpec,
+  mainPoly: readonly Vec2[],
   substructureOrder: number,
   deckOrder: number,
 ): void {
@@ -229,7 +389,6 @@ function emitTerraceFoundationAndDeck(
     return;
   }
 
-  // Keep terrace top cleanly separated (-2mm) from main building floor slab if they meet at a threshold
   const deckTopY = Math.max(0.12, terrace.deckElevationY - 0.002);
   const boardThickness = 0.036;
   const deckBotY = deckTopY - boardThickness;
@@ -237,14 +396,15 @@ function emitTerraceFoundationAndDeck(
   const centroid = polygonCentroid(poly);
   const baseAnchor: Vec3 = [centroid[0], -0.12, centroid[1]];
 
-  // Stage 0: Continuous recessed dark stone plinth socle (`каменный цоколь`) embedded down to Y = -0.12m
-  const soclePoly = offsetPolygonXZ(poly, -0.042);
+  // Stage 0: Continuous recessed dark stone plinth socle (`каменный цоколь`) embedded down to Y = -0.12m.
+  // Inset -0.026m keeps terrace socle >= 48mm clear of proud main plinth (+0.022m) at co-aligned corners!
+  const soclePoly = offsetPolygonXZ(poly, -0.026);
   const effectiveSoclePoly = soclePoly.length >= 3 ? soclePoly : poly;
   const stoneBucket = batcher.bucket('plinth_stone');
   stoneBucket.addExtrudedPolygon(
     effectiveSoclePoly,
     [],
-    -0.12,
+    -0.138,
     rimBotY,
     ASSEMBLY_STAGES.FOUNDATION,
     substructureOrder,
@@ -254,19 +414,35 @@ function emitTerraceFoundationAndDeck(
   );
 
   // Dark recessed rim joist & shadow backing directly beneath slatted larch boards (reuses gutter_metal bucket!)
-  const rimPoly = offsetPolygonXZ(poly, -0.015);
+  // Drop top by -2mm below deckBotY so deck board undersides never Z-fight with rim top!
+  const rimPoly = offsetPolygonXZ(poly, -0.01);
   const effectiveRimPoly = rimPoly.length >= 3 ? rimPoly : poly;
-  batcher.bucket('gutter_metal').addExtrudedPolygon(
-    effectiveRimPoly,
-    [],
-    rimBotY,
-    deckBotY,
-    ASSEMBLY_STAGES.FOUNDATION,
-    substructureOrder + 0.12,
-    undefined,
-    undefined,
-    baseAnchor,
-  );
+  const rimTopY = Math.max(rimBotY + 0.02, deckBotY - 0.002);
+  if (mainPoly.length >= 3) {
+    batcher.bucket('gutter_metal').addExtrudedPolygon(
+      effectiveRimPoly,
+      [],
+      rimBotY,
+      rimTopY,
+      ASSEMBLY_STAGES.FOUNDATION,
+      substructureOrder + 0.12,
+      undefined,
+      undefined,
+      baseAnchor,
+    );
+  } else {
+    batcher.bucket('gutter_metal').addExtrudedPolygon(
+      effectiveRimPoly,
+      [],
+      rimBotY,
+      rimTopY,
+      ASSEMBLY_STAGES.FOUNDATION,
+      substructureOrder + 0.12,
+      undefined,
+      undefined,
+      baseAnchor,
+    );
+  }
 
   // Stage 1: Individual slatted larch deck boards (`floor_deck`) with crisp 6mm shadow gaps
   emitSlattedLarchDeckBoards(
@@ -402,48 +578,49 @@ function emitEntrySteps(
   for (let i = 0; i < count; i++) {
     // Step 0 is highest (nearest porch at z=0..treadD), step count-1 is lowest (nearest ground)
     const stepTopY = topY - i * riserH;
-    const riserTopY = Math.max(yEmbedBottom + 0.06, stepTopY - treadThick);
+    const riserTopY = Math.max(yEmbedBottom + 0.06, stepTopY - treadThick - 0.002);
     const riserTotalH = riserTopY - yEmbedBottom;
     const zCenter = (i + 0.5) * treadD;
 
-    // Solid stone/concrete step riser block embedded cleanly down to Y = -0.12m (with 2mm separation between steps)
+    // Solid stone/concrete step riser block recessed cleanly behind side cheek walls & front tread nosing
     stoneBucket.addOrientedBox(
       pt(0, yEmbedBottom + riserTotalH * 0.5, zCenter),
       axisX,
       axisY,
       axisZ,
-      width - 0.04,
+      width - 0.02,
       riserTotalH,
-      Math.max(0.04, treadD - 0.002),
+      Math.max(0.04, treadD - 0.004),
       stage,
       buildOrder,
       anchor,
     );
 
-    // Overhanging larch tread board with 2.0cm front nosing
+    // Overhanging larch tread board with crisp 2.4cm front nosing & clean side clearance inside cheeks
     deckBucket.addOrientedBox(
-      pt(0, stepTopY - treadThick * 0.5, zCenter + 0.01),
+      pt(0, stepTopY - treadThick * 0.5, zCenter + 0.012),
       axisX,
       axisY,
       axisZ,
-      width + 0.02,
+      width - 0.004,
       treadThick,
-      treadD + 0.02,
+      treadD + 0.022,
       stage,
       buildOrder + 0.02,
       anchor,
     );
   }
 
-  // Solid architectural stone side cheek stringer walls running all the way down to Y = -0.12m
-  // Exact `treadD` step segments avoid coplanar side-face overlap between consecutive cheek blocks
-  const cheekW = 0.085;
+  // Solid architectural stone side cheek stringer walls running down to Y = -0.12m,
+  // strictly outside the tread width with clean non-overlapping stepped coping caps
+  const cheekW = 0.088;
   for (const side of [-1, 1] as const) {
-    const lx = side * (width * 0.5 + cheekW * 0.48);
+    const lx = side * (width * 0.5 + cheekW * 0.5);
     for (let i = 0; i < count; i++) {
-      const stepTopY = topY - i * riserH + 0.025;
+      const stepTopY = topY - i * riserH + 0.026;
       const wallH = Math.max(0.1, stepTopY - yEmbedBottom);
       const zCenter = (i + 0.5) * treadD;
+      const zSegD = Math.max(0.04, treadD - 0.002);
       stoneBucket.addOrientedBox(
         pt(lx, yEmbedBottom + wallH * 0.5, zCenter),
         axisX,
@@ -451,7 +628,7 @@ function emitEntrySteps(
         axisZ,
         cheekW,
         wallH,
-        treadD,
+        zSegD,
         stage,
         buildOrder + 0.01,
         anchor,

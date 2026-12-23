@@ -73,9 +73,7 @@ function evaluateAtmosphereTargets(
   const maxElevRad = SEASON_MAX_SOLAR_ELEVATION_DEG[season] * DEG2RAD;
   // Local solar noon at 13:00; 17.5h in winter sits ~4° below horizon (authentic Blue Hour)
   const hourPhase = ((sunHour - 13.0) / 12.0) * Math.PI;
-  const minElevRad = -26 * DEG2RAD;
-  const elevRad =
-    minElevRad + (maxElevRad - minElevRad) * (Math.cos(hourPhase) * 0.5 + 0.5);
+  const elevRad = maxElevRad - 42 * DEG2RAD * (1 - Math.cos(hourPhase));
 
   // Solar azimuth rotates continuously through the day + user's Solar Insolation Compass offset
   const azimuthRad = hourPhase * 0.88 + compassAzimuthDeg * DEG2RAD + Math.PI * 0.18;
@@ -127,7 +125,7 @@ function evaluateAtmosphereTargets(
   const horizon = blendTriadColor(
     season === 'winter' ? '#CEDBE9' : '#BBD5EE',
     dayWeight,
-    '#24344D',
+    '#76849D',
     blueHourWeight,
     '#121D2E',
     nightWeight,
@@ -145,7 +143,7 @@ function evaluateAtmosphereTargets(
   const horizonGlow = blendTriadColor(
     '#FFE4BD',
     dayWeight,
-    '#7C5752',
+    '#C18268',
     blueHourWeight,
     '#1E2F48',
     nightWeight,
@@ -154,7 +152,7 @@ function evaluateAtmosphereTargets(
   const fogColor = blendTriadColor(
     season === 'winter' ? '#C7D6E6' : '#B9CFE3',
     dayWeight,
-    '#1A273B',
+    '#546587',
     blueHourWeight,
     '#0C1421',
     nightWeight,
@@ -163,7 +161,7 @@ function evaluateAtmosphereTargets(
   const keyColor = blendTriadColor(
     season === 'winter' ? '#FFF1DC' : '#FFF5E4',
     dayWeight,
-    '#7698C4',
+    '#A2C0F2',
     blueHourWeight,
     '#516F99',
     nightWeight,
@@ -172,7 +170,7 @@ function evaluateAtmosphereTargets(
   const hemiSky = blendTriadColor(
     '#BFD6F2',
     dayWeight,
-    '#314B70',
+    '#8199BE',
     blueHourWeight,
     '#1B2B44',
     nightWeight,
@@ -182,7 +180,7 @@ function evaluateAtmosphereTargets(
   const hemiGround = blendTriadColor(
     season === 'winter' ? '#6F8299' : '#3E4D3B',
     dayWeight,
-    '#1A2636',
+    '#566483',
     blueHourWeight,
     '#0E1622',
     nightWeight,
@@ -191,13 +189,13 @@ function evaluateAtmosphereTargets(
   const ambientColor = blendTriadColor(
     '#DCE7F5',
     dayWeight,
-    '#22324A',
+    '#A6A5B6',
     blueHourWeight,
     '#141E2E',
     nightWeight,
   );
 
-  const baseFogDensity = season === 'winter' ? 0.0076 : season === 'autumn' ? 0.0064 : 0.0046;
+  const baseFogDensity = season === 'winter' ? 0.0092 : season === 'autumn' ? 0.0064 : 0.0046;
   const fogDensity =
     baseFogDensity * (0.62 * dayWeight + 1.0 * blueHourWeight + 1.12 * nightWeight);
 
@@ -212,12 +210,12 @@ function evaluateAtmosphereTargets(
       fogColor,
       fogDensity,
       keyColor,
-      keyIntensity: 2.55 * dayWeight + 0.96 * blueHourWeight + 0.62 * nightWeight,
+      keyIntensity: 2.55 * dayWeight + 1.75 * blueHourWeight + 0.62 * nightWeight,
       hemiSky,
       hemiGround,
-      hemiIntensity: 1.05 * dayWeight + 0.86 * blueHourWeight + 0.58 * nightWeight,
+      hemiIntensity: 1.05 * dayWeight + 1.05 * blueHourWeight + 0.58 * nightWeight,
       ambientColor,
-      ambientIntensity: 0.42 * dayWeight + 0.30 * blueHourWeight + 0.22 * nightWeight,
+      ambientIntensity: 0.42 * dayWeight + 0.48 * blueHourWeight + 0.22 * nightWeight,
       horizonGlowStrength: 0.35 * dayWeight + 0.72 * blueHourWeight + 0.14 * nightWeight,
       starStrength: 0.0 * dayWeight + 0.26 * blueHourWeight + 0.92 * nightWeight,
     },
@@ -292,12 +290,13 @@ void main() {
   // Micro-dither to eliminate 8-bit twilight gradient banding
   float dither = ( skyHash( gl_FragCoord.xy ) - 0.5 ) / 255.0;
   gl_FragColor = vec4( col + dither, 1.0 );
+  #include <colorspace_fragment>
 }
 `;
 
 function resolveShadowMapSize(tier: QualityTier): number {
   if (tier === 'high') return 2048;
-  if (tier === 'medium') return 1024;
+  if (tier === 'medium') return 1536;
   return 512;
 }
 
@@ -310,6 +309,13 @@ export function AtmosphereRig() {
 
   const qualityTier = useSceneStore((s) => s.qualityTier);
   const { scene, gl } = useThree();
+  const season = useSceneStore((s) => s.season);
+  const sunHour = useSceneStore((s) => s.sunHour);
+  const compass = useSceneStore((s) => s.compassAzimuthDeg);
+  const { sunDir, keyLightPos, mood } = useMemo(
+    () => evaluateAtmosphereTargets(season, sunHour, compass),
+    [season, sunHour, compass],
+  );
 
   const dirLightRef = useRef<THREE.DirectionalLight>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight>(null);
@@ -340,26 +346,25 @@ export function AtmosphereRig() {
   useEffect(() => {
     const light = dirLightRef.current;
     if (!light) return;
+    light.position.copy(keyLightPos);
     light.target.position.set(0, 0, -4);
     scene.add(light.target);
+    // Orbiting the camera does not move shadow casters. Reuse the sun map
+    // until the light, season, or house geometry changes.
+    gl.shadowMap.autoUpdate = false;
+    gl.shadowMap.needsUpdate = true;
     return () => {
+      gl.shadowMap.autoUpdate = true;
       scene.remove(light.target);
     };
-  }, [scene]);
+  }, [scene, gl]);
 
   useFrame((_, delta) => {
     const dt = Math.min(Math.max(delta, 0), 0.1);
 
     // 1. Advance & damp shared GlobalSeasonalUniforms (snow melt, wetness, birch warmth, scanner wave)
     updateGlobalSeasonalUniforms(dt);
-
-    // 2. Evaluate astronomical & seasonal mood targets imperatively without React re-renders
-    const state = useSceneStore.getState();
-    const { sunDir, keyLightPos, mood } = evaluateAtmosphereTargets(
-      state.season,
-      state.sunHour,
-      state.compassAzimuthDeg,
-    );
+    const floorplan = useSceneStore.getState().mode.includes('FLOORPLAN');
 
     skyUniforms.uTime.value += dt;
     damp3(skyUniforms.uSunDir.value, sunDir, 0.32, dt);
@@ -372,11 +377,16 @@ export function AtmosphereRig() {
 
     if (fogRef.current) {
       dampC(fogRef.current.color, mood.fogColor, 0.38, dt);
-      damp(fogRef.current, 'density', mood.fogDensity, 0.42, dt);
+      // The long dolly lens should not put 90 metres of fog inside the rooms.
+      damp(fogRef.current, 'density', floorplan ? 0.0004 : mood.fogDensity, 0.32, dt, Infinity, undefined, 0.00001);
     }
 
     if (dirLightRef.current) {
-      damp3(dirLightRef.current.position, keyLightPos, 0.32, dt);
+      const key = dirLightRef.current;
+      if (key.position.distanceToSquared(keyLightPos) > 1e-6) {
+        damp3(key.position, keyLightPos, 0.32, dt);
+        gl.shadowMap.needsUpdate = true;
+      }
       dampC(dirLightRef.current.color, mood.keyColor, 0.38, dt);
       damp(dirLightRef.current, 'intensity', mood.keyIntensity, 0.38, dt);
     }
@@ -388,8 +398,8 @@ export function AtmosphereRig() {
     }
 
     if (ambientLightRef.current) {
-      dampC(ambientLightRef.current.color, mood.ambientColor, 0.38, dt);
-      damp(ambientLightRef.current, 'intensity', mood.ambientIntensity, 0.38, dt);
+      dampC(ambientLightRef.current.color, floorplan ? '#FFFAF5' : mood.ambientColor, 0.38, dt);
+      damp(ambientLightRef.current, 'intensity', floorplan ? 0.98 : mood.ambientIntensity, 0.38, dt);
     }
   });
 
@@ -490,7 +500,7 @@ export function AtmosphereRig() {
         />
       </Environment>
 
-      {/* Postprocessing scaled cleanly by qualityTier: lightweight half-res N8AO on high, Bloom + Vignette on high/medium */}
+      {/* Direct mobile rendering keeps native MSAA and avoids offscreen half-float buffers. */}
       {qualityTier === 'high' && (
         <EffectComposer multisampling={2}>
           <N8AO
@@ -507,18 +517,6 @@ export function AtmosphereRig() {
             mipmapBlur
             intensity={0.48}
             radius={0.58}
-          />
-          <Vignette eskil={false} offset={0.28} darkness={0.34} />
-        </EffectComposer>
-      )}
-      {qualityTier === 'medium' && (
-        <EffectComposer multisampling={0}>
-          <Bloom
-            luminanceThreshold={1.08}
-            luminanceSmoothing={0.22}
-            mipmapBlur
-            intensity={0.42}
-            radius={0.54}
           />
           <Vignette eskil={false} offset={0.28} darkness={0.34} />
         </EffectComposer>

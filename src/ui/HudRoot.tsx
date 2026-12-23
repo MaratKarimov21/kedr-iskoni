@@ -61,9 +61,6 @@ export function HudRoot() {
         {mode === 'STREET_OVERVIEW' && (
           <StreetOverviewOverlay key="street-overview-overlay" />
         )}
-      </AnimatePresence>
-
-      <AnimatePresence mode="wait">
         {showShowcaseInspector && (
           <HouseInspectorPanel key="showcase-house-inspector" />
         )}

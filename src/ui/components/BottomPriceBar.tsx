@@ -2,12 +2,12 @@ import { Fragment, useCallback, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { MilestoneStageIndex } from '@/contracts';
-import { estimateHouseCost, formatRub } from '@/domain/pricing';
+import { estimateHouseCost } from '@/domain/pricing';
 import { playDraftingTickSound, playWoodClickSound } from '@/engine/audio';
 import { useSceneStore } from '@/store';
 import { useActiveHouseContext } from '../hooks/useActiveHouseContext';
 import { STAGE_TRACK_STEPS, captureWebglCanvasSnapshot } from '../utils/captureSnapshot';
-import { formatDecimalRu } from '../utils/formatters';
+import { formatDecimalRu, formatRubNbsp, toNbsp } from '../utils/formatters';
 
 export function BottomPriceBar() {
   const { isCustom, blueprint, config } = useActiveHouseContext();
@@ -73,28 +73,28 @@ export function BottomPriceBar() {
                 <span className="whitespace-nowrap">
                   Древесина{' '}
                   <span className="text-[#EFECE6]">
-                    {formatDecimalRu(pricing.bom.wallVolumeM3, 1)} м³
+                    {formatDecimalRu(pricing.bom.wallVolumeM3, 1)}&nbsp;м³
                   </span>
                 </span>
                 <span className="text-white/20">·</span>
                 <span className="whitespace-nowrap">
                   Кровля{' '}
                   <span className="text-[#EFECE6]">
-                    {formatDecimalRu(pricing.bom.roofAreaM2, 1)} м²
+                    {formatDecimalRu(pricing.bom.roofAreaM2, 1)}&nbsp;м²
                   </span>
                 </span>
                 <span className="text-white/20">·</span>
                 <span className="whitespace-nowrap">
                   Остекление{' '}
                   <span className="text-[#EFECE6]">
-                    {formatDecimalRu(pricing.bom.glazingAreaM2, 1)} м²
+                    {formatDecimalRu(pricing.bom.glazingAreaM2, 1)}&nbsp;м²
                   </span>
                 </span>
                 <span className="text-white/20">·</span>
                 <span className="whitespace-nowrap">
                   Утепление{' '}
                   <span className="text-[#EFECE6]">
-                    {formatDecimalRu(pricing.bom.insulationVolumeM3, 1)} м³
+                    {formatDecimalRu(pricing.bom.insulationVolumeM3, 1)}&nbsp;м³
                   </span>
                 </span>
               </p>
@@ -109,15 +109,15 @@ export function BottomPriceBar() {
                   <div className="min-w-0 flex-1">
                     <span className="text-[#EFECE6]">{item.labelRu}</span>
                     <span className="metric-mono ml-2.5 whitespace-nowrap text-[11px] text-[#8C939B]">
-                      {item.quantityLabelRu}
+                      {toNbsp(item.quantityLabelRu)}
                     </span>
                   </div>
                   <div className="flex shrink-0 items-baseline gap-4">
                     <span className="hidden text-[11px] text-[#8C939B] sm:inline">
                       {item.includedInWarmContour ? 'Тёплый контур' : 'IV Под ключ'}
                     </span>
-                    <span className="metric-mono font-medium text-[#EFECE6]">
-                      {formatRub(item.amountRub)}
+                    <span className="metric-mono whitespace-nowrap font-medium text-[#EFECE6]">
+                      {formatRubNbsp(item.amountRub)}
                     </span>
                   </div>
                 </div>
@@ -132,14 +132,14 @@ export function BottomPriceBar() {
         {/* Left: Total Price + RUB/m² & Mortgage + Clean Смета Toggle */}
         <div className="flex shrink-0 items-center gap-3">
           <div>
-            <div className="metric-mono text-[20px] font-medium leading-none tracking-tight text-[#EFECE6] xl:text-[22px]">
-              {formatRub(pricing.activeStageTotalRub)}
+            <div className="metric-mono whitespace-nowrap text-[20px] font-medium leading-none tracking-tight text-[#EFECE6] xl:text-[22px]">
+              {formatRubNbsp(pricing.activeStageTotalRub)}
             </div>
             <div className="metric-mono mt-1 flex items-center gap-1.5 text-[11px] leading-none text-[#8C939B]">
-              <span className="whitespace-nowrap">{formatRub(pricing.pricePerM2Rub)}/м²</span>
+              <span className="whitespace-nowrap">{formatRubNbsp(pricing.pricePerM2Rub)}/м²</span>
               <span>·</span>
               <span className="whitespace-nowrap">
-                от {formatRub(pricing.monthlyMortgageEstimateRub)}/мес
+                от&nbsp;{formatRubNbsp(pricing.monthlyMortgageEstimateRub)}/мес
               </span>
             </div>
           </div>
@@ -187,7 +187,7 @@ export function BottomPriceBar() {
                   <button
                     type="button"
                     onClick={() => handleStageSelect(m.stageIndex)}
-                    title={`${m.titleRu}: ${formatRub(m.amountRub)} (${m.durationDays} дн.)`}
+                    title={`${m.titleRu}: ${formatRubNbsp(m.amountRub)} (${m.durationDays} дн.)`}
                     className={`relative flex shrink-0 items-baseline gap-1 rounded px-1.5 py-1 text-[11.5px] transition-colors ${
                       isSelected
                         ? 'bg-white/[0.07] font-medium text-[#EFECE6]'

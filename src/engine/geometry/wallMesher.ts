@@ -15,7 +15,6 @@ import {
   evaluateSingleRoofPlaneY,
   getWallSystemMetrics,
   MeshBatcher,
-  offsetPolygonXZ,
   pointInPolygonXZ,
 } from './geometryUtils';
 
@@ -431,6 +430,214 @@ function buildWallRoofProfile(
 }
 
 /* -------------------------------------------------------------------------- */
+/*  Wall Corner & T-Junction Joint Topology Analyzer                          */
+/* -------------------------------------------------------------------------- */
+
+interface WallEndpointJoint {
+  readonly collinear: boolean;
+  readonly perpHalfThickness: number;
+  readonly hasPerp: boolean;
+  readonly perpPassesThrough: boolean;
+  readonly perpIsXDominant: boolean;
+  readonly perpHasPererub: boolean;
+}
+
+function analyzeWallEndpointJoint(
+  wall: WallSpec,
+  frame: WallFrame,
+  endpoint: Vec2,
+  candidateWalls: readonly WallSpec[],
+  defaultThickness: number,
+  slabPolygon: readonly Vec2[],
+  isClt: boolean,
+): WallEndpointJoint {
+  let collinear = false;
+  let hasPerp = false;
+  let perpHalfThickness = 0;
+  let perpPassesThrough = false;
+  let perpIsXDominant = false;
+  let perpHasPererub = false;
+
+  const isStructural = wall.role === 'exterior' || wall.role === 'load_bearing';
+  const hasSlab = slabPolygon.length >= 3;
+  const touchingPerpWalls: {
+    readonly other: WallSpec;
+    readonly otx: number;
+    readonly otz: number;
+    readonly otherHt: number;
+    readonly passesInterior: boolean;
+    readonly otherPererubHere: boolean;
+  }[] = [];
+
+  for (const other of candidateWalls) {
+    if (other.id === wall.id) continue;
+    const odx = other.end[0] - other.start[0];
+    const odz = other.end[1] - other.start[1];
+    const olen = Math.hypot(odx, odz);
+    if (olen < 1e-4) continue;
+    const otx = odx / olen;
+    const otz = odz / olen;
+
+    const rx = endpoint[0] - other.start[0];
+    const rz = endpoint[1] - other.start[1];
+    const proj = rx * otx + rz * otz;
+    const perpDist = Math.abs(rx * -otz + rz * otx);
+    if (perpDist > 0.06 || proj < -0.06 || proj > olen + 0.06) {
+      continue;
+    }
+
+    const dot = Math.abs(otx * frame.tx + otz * frame.tz);
+    const nearStart = Math.hypot(other.start[0] - endpoint[0], other.start[1] - endpoint[1]) < 0.06;
+    const nearEnd = Math.hypot(other.end[0] - endpoint[0], other.end[1] - endpoint[1]) < 0.06;
+
+    if (dot > 0.96 && (nearStart || nearEnd)) {
+      if (isStructural && (other.role === 'exterior' || other.role === 'load_bearing')) {
+        collinear = true;
+      }
+      continue;
+    }
+
+    if (dot < 0.25) {
+      const otherHt =
+        (other.thicknessOverride ?? (other.role === 'partition' ? 0.12 : defaultThickness)) * 0.5;
+      const passesInterior = proj > 0.06 && proj < olen - 0.06;
+
+      let otherPererubHere = false;
+      if (!isClt) {
+        if (nearStart && other.pererubStart) {
+          const tailX = other.start[0] - otx * 0.14;
+          const tailZ = other.start[1] - otz * 0.14;
+          otherPererubHere = !hasSlab || !pointInPolygonXZ(tailX, tailZ, slabPolygon, 0.02);
+        } else if (nearEnd && other.pererubEnd) {
+          const tailX = other.end[0] + otx * 0.14;
+          const tailZ = other.end[1] + otz * 0.14;
+          otherPererubHere = !hasSlab || !pointInPolygonXZ(tailX, tailZ, slabPolygon, 0.02);
+        }
+      }
+
+      touchingPerpWalls.push({
+        other,
+        otx,
+        otz,
+        otherHt,
+        passesInterior,
+        otherPererubHere,
+      });
+    }
+  }
+
+  if (touchingPerpWalls.length > 0) {
+    hasPerp = true;
+    // Two collinear perpendicular walls meeting at `endpoint` (e.g. Acacia bay-left + left-inner)
+    // form a continuous pass-through line across `endpoint`!
+    let hasCollinearPerpPair = false;
+    for (let i = 0; i < touchingPerpWalls.length; i++) {
+      for (let j = i + 1; j < touchingPerpWalls.length; j++) {
+        const a = touchingPerpWalls[i]!;
+        const b = touchingPerpWalls[j]!;
+        if (Math.abs(a.otx * b.otx + a.otz * b.otz) > 0.96) {
+          hasCollinearPerpPair = true;
+          break;
+        }
+      }
+      if (hasCollinearPerpPair) break;
+    }
+
+    for (const entry of touchingPerpWalls) {
+      if (entry.otherHt > perpHalfThickness) {
+        perpHalfThickness = entry.otherHt;
+      }
+      if (entry.passesInterior || hasCollinearPerpPair) {
+        perpPassesThrough = true;
+      }
+      if (Math.abs(entry.otx) >= Math.abs(entry.otz)) {
+        perpIsXDominant = true;
+      }
+      if (entry.otherPererubHere) {
+        perpHasPererub = true;
+      }
+    }
+  }
+
+  return {
+    collinear,
+    perpHalfThickness,
+    hasPerp,
+    perpPassesThrough,
+    perpIsXDominant,
+    perpHasPererub,
+  };
+}
+
+function resolveNonPererubEndpointSpan(
+  wall: WallSpec,
+  frame: WallFrame,
+  joint: WallEndpointJoint,
+  isZDominant: boolean,
+  isStart: boolean,
+  openings: readonly OpeningProfile[],
+): { readonly sBound: number; readonly hideEndCap: boolean } {
+  if (joint.collinear) {
+    return { sBound: isStart ? 0 : frame.length, hideEndCap: true };
+  }
+
+  // Clamp inward trim so openings right beside a corner are never clipped
+  const clampTrimInward = (trimDist: number): number => {
+    const safeLimit = Math.max(0, Math.min(frame.length * 0.25, trimDist));
+    if (isStart) {
+      let maxS = safeLimit;
+      for (const op of openings) {
+        if (op.s0 - 0.02 < maxS) maxS = Math.max(0, op.s0 - 0.02);
+      }
+      return maxS;
+    }
+    let minEnd = frame.length - safeLimit;
+    for (const op of openings) {
+      if (op.s1 + 0.02 > minEnd) minEnd = Math.min(frame.length, op.s1 + 0.02);
+    }
+    return minEnd;
+  };
+
+  // Interior walls (partitions & non-pererub load-bearing ends) butt cleanly against perpendicular walls
+  if (wall.role !== 'exterior') {
+    if (joint.hasPerp) {
+      return {
+        sBound: clampTrimInward(joint.perpHalfThickness),
+        hideEndCap: true,
+      };
+    }
+    return { sBound: isStart ? 0 : frame.length, hideEndCap: false };
+  }
+
+  // Exterior wall without pererub:
+  // If perpendicular wall already occupies the corner square (passes through, has a pererub,
+  // or wins X-dominant corner priority), trim cleanly to its inner face -> ZERO coplanar corner overlap!
+  if (joint.hasPerp) {
+    const otherOwnsCorner =
+      joint.perpPassesThrough ||
+      joint.perpHasPererub ||
+      (isZDominant && joint.perpIsXDominant);
+    if (otherOwnsCorner) {
+      return {
+        sBound: clampTrimInward(joint.perpHalfThickness),
+        hideEndCap: true,
+      };
+    }
+    const ext = joint.perpHalfThickness > 0 ? joint.perpHalfThickness : frame.halfThickness;
+    return {
+      sBound: isStart ? -ext : frame.length + ext,
+      hideEndCap: false,
+    };
+  }
+
+  // Free exterior corner (e.g. gable triangle end above plate where perpendicular walls stopped below)
+  return {
+    sBound: isStart ? -frame.halfThickness : frame.length + frame.halfThickness,
+    hideEndCap: false,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Beveled Timber Course & CLT Panel Primitive Emitters                      */
 /* -------------------------------------------------------------------------- */
 
@@ -468,10 +675,11 @@ function emitBeveledCoursePrism(
   nominalChamfer: number,
   capStartRole: HouseMaterialRole | null,
   capEndRole: HouseMaterialRole | null,
+  emitTopCap: boolean,
+  emitBottomCap: boolean,
   stage: number,
   buildOrder: number,
   isPererubTail: boolean,
-  thicknessInset = 0,
 ): void {
   const segLen = sB - sA;
   const hA = yTopA - yBotA;
@@ -480,7 +688,7 @@ function emitBeveledCoursePrism(
     return;
   }
 
-  const ht = Math.max(0.02, frame.halfThickness - thicknessInset);
+  const ht = Math.max(0.02, frame.halfThickness);
   const cA = hA > 1e-4 ? Math.min(nominalChamfer, hA * 0.28, ht * 0.25) : 0;
   const cB = hB > 1e-4 ? Math.min(nominalChamfer, hB * 0.28, ht * 0.25) : 0;
 
@@ -596,35 +804,39 @@ function emitBeveledCoursePrism(
     );
   }
 
-  // Top cap face
-  coreBucket.addQuad(
-    wallPoint(frame, sA, yTopA, ht - cA),
-    wallPoint(frame, sB, yTopB, ht - cB),
-    wallPoint(frame, sB, yTopB, -ht + cB),
-    wallPoint(frame, sA, yTopA, -ht + cA),
-    [sA, 0],
-    [sB, 0],
-    [sB, frame.thickness],
-    [sA, frame.thickness],
-    stage,
-    buildOrder,
-    anchor,
-  );
+  // Top cap face (emitted only when exposed: top course, roof-clipped slope, or sill below opening)
+  if (emitTopCap) {
+    coreBucket.addQuad(
+      wallPoint(frame, sA, yTopA, ht - cA),
+      wallPoint(frame, sB, yTopB, ht - cB),
+      wallPoint(frame, sB, yTopB, -ht + cB),
+      wallPoint(frame, sA, yTopA, -ht + cA),
+      [sA, 0],
+      [sB, 0],
+      [sB, frame.thickness],
+      [sA, frame.thickness],
+      stage,
+      buildOrder,
+      anchor,
+    );
+  }
 
-  // Bottom cap face
-  coreBucket.addQuad(
-    wallPoint(frame, sA, yBotA, -ht + cA),
-    wallPoint(frame, sB, yBotB, -ht + cB),
-    wallPoint(frame, sB, yBotB, ht - cB),
-    wallPoint(frame, sA, yBotA, ht - cA),
-    [sA, 0],
-    [sB, 0],
-    [sB, frame.thickness],
-    [sA, frame.thickness],
-    stage,
-    buildOrder,
-    anchor,
-  );
+  // Bottom cap face (emitted only when exposed: bottom course, overhanging pererub clip, or lintel above opening)
+  if (emitBottomCap) {
+    coreBucket.addQuad(
+      wallPoint(frame, sA, yBotA, -ht + cA),
+      wallPoint(frame, sB, yBotB, -ht + cB),
+      wallPoint(frame, sB, yBotB, ht - cB),
+      wallPoint(frame, sA, yBotA, ht - cA),
+      [sA, 0],
+      [sB, 0],
+      [sB, frame.thickness],
+      [sA, frame.thickness],
+      stage,
+      buildOrder,
+      anchor,
+    );
+  }
 
   // Start end-cap (-T)
   if (capStartRole && hA > 1e-4) {
@@ -663,7 +875,10 @@ function emitBeveledCoursePrism(
   }
 }
 
-/** Emits a smooth vertical CLT panel slice `[sA, sB]` with subtle 3mm vertical joint bevels. */
+/**
+ * Emits a smooth vertical CLT panel slice `[sA, sB]` with subtle CNC-beveled vertical shadow
+ * grooves at 1.20m panel seams (zero floating opposing end-caps & zero internal ridge seams!).
+ */
 function emitCltPanelSlice(
   batcher: MeshBatcher,
   frame: WallFrame,
@@ -676,9 +891,10 @@ function emitCltPanelSlice(
   yTopB: number,
   seamLeft: boolean,
   seamRight: boolean,
+  capLeft: boolean,
+  capRight: boolean,
   stage: number,
   buildOrder: number,
-  thicknessInset = 0,
 ): void {
   const segLen = sB - sA;
   const hA = yTopA - yBotA;
@@ -687,9 +903,9 @@ function emitCltPanelSlice(
     return;
   }
 
-  const jointInset = Math.min(0.0025, segLen * 0.1);
-  const sAL = seamLeft ? sA + jointInset : sA;
-  const sBR = seamRight ? sB - jointInset : sB;
+  const bevelW = Math.min(0.004, segLen * 0.12);
+  const sAL = seamLeft ? sA + bevelW : sA;
+  const sBR = seamRight ? sB - bevelW : sB;
   if (sBR <= sAL + 1e-4) {
     return;
   }
@@ -700,12 +916,18 @@ function emitCltPanelSlice(
   const yBotBR = lerpY(yBotA, yBotB, sBR);
   const yTopBR = lerpY(yTopA, yTopB, sBR);
 
-  const ht = Math.max(0.02, frame.halfThickness - thicknessInset);
+  const ht = Math.max(0.02, frame.halfThickness);
+  const grooveDepth = 0.004;
   const roles = resolveFaceRoles(wall, frame, false);
+  const posBucket = batcher.bucket(roles.posN);
+  const negBucket = batcher.bucket(roles.negN);
   const anchor = wallPoint(frame, (sA + sB) * 0.5, Math.min(yBotA, yBotB), 0);
 
-  // Main flat faces
-  batcher.bucket(roles.posN).addQuad(
+  const nPos: Vec3 = [frame.nx, 0, frame.nz];
+  const nNeg: Vec3 = [-frame.nx, 0, -frame.nz];
+
+  // Main flat vertical faces
+  posBucket.addQuad(
     wallPoint(frame, sAL, yBotAL, ht),
     wallPoint(frame, sBR, yBotBR, ht),
     wallPoint(frame, sBR, yTopBR, ht),
@@ -717,10 +939,10 @@ function emitCltPanelSlice(
     stage,
     buildOrder,
     anchor,
-    [frame.nx, 0, frame.nz],
+    nPos,
   );
 
-  batcher.bucket(roles.negN).addQuad(
+  negBucket.addQuad(
     wallPoint(frame, sBR, yBotBR, -ht),
     wallPoint(frame, sAL, yBotAL, -ht),
     wallPoint(frame, sAL, yTopAL, -ht),
@@ -732,65 +954,123 @@ function emitCltPanelSlice(
     stage,
     buildOrder,
     anchor,
-    [-frame.nx, 0, -frame.nz],
+    nNeg,
   );
+
+  // Subtle 45° CNC-milled V-bevel shadow grooves at 1.20m CLT panel joints (watertight, zero Z-fighting!)
+  if (seamLeft) {
+    posBucket.addQuad(
+      wallPoint(frame, sA, yBotA, ht - grooveDepth),
+      wallPoint(frame, sAL, yBotAL, ht),
+      wallPoint(frame, sAL, yTopAL, ht),
+      wallPoint(frame, sA, yTopA, ht - grooveDepth),
+      [sA, yBotA],
+      [sAL, yBotAL],
+      [sAL, yTopAL],
+      [sA, yTopA],
+      stage,
+      buildOrder,
+      anchor,
+    );
+    negBucket.addQuad(
+      wallPoint(frame, sAL, yBotAL, -ht),
+      wallPoint(frame, sA, yBotA, -ht + grooveDepth),
+      wallPoint(frame, sA, yTopA, -ht + grooveDepth),
+      wallPoint(frame, sAL, yTopAL, -ht),
+      [sAL, yBotAL],
+      [sA, yBotA],
+      [sA, yTopA],
+      [sAL, yTopAL],
+      stage,
+      buildOrder,
+      anchor,
+    );
+  }
+  if (seamRight) {
+    posBucket.addQuad(
+      wallPoint(frame, sBR, yBotBR, ht),
+      wallPoint(frame, sB, yBotB, ht - grooveDepth),
+      wallPoint(frame, sB, yTopB, ht - grooveDepth),
+      wallPoint(frame, sBR, yTopBR, ht),
+      [sBR, yBotBR],
+      [sB, yBotB],
+      [sB, yTopB],
+      [sBR, yTopBR],
+      stage,
+      buildOrder,
+      anchor,
+    );
+    negBucket.addQuad(
+      wallPoint(frame, sB, yBotB, -ht + grooveDepth),
+      wallPoint(frame, sBR, yBotBR, -ht),
+      wallPoint(frame, sBR, yTopBR, -ht),
+      wallPoint(frame, sB, yTopB, -ht + grooveDepth),
+      [sB, yBotB],
+      [sBR, yBotBR],
+      [sBR, yTopBR],
+      [sB, yTopB],
+      stage,
+      buildOrder,
+      anchor,
+    );
+  }
 
   // Top & bottom faces
   const core = batcher.bucket(roles.core);
   core.addQuad(
-    wallPoint(frame, sAL, yTopAL, ht),
-    wallPoint(frame, sBR, yTopBR, ht),
-    wallPoint(frame, sBR, yTopBR, -ht),
-    wallPoint(frame, sAL, yTopAL, -ht),
-    [sAL, 0],
-    [sBR, 0],
-    [sBR, frame.thickness],
-    [sAL, frame.thickness],
+    wallPoint(frame, sA, yTopA, ht),
+    wallPoint(frame, sB, yTopB, ht),
+    wallPoint(frame, sB, yTopB, -ht),
+    wallPoint(frame, sA, yTopA, -ht),
+    [sA, 0],
+    [sB, 0],
+    [sB, frame.thickness],
+    [sA, frame.thickness],
     stage,
     buildOrder,
     anchor,
   );
   core.addQuad(
-    wallPoint(frame, sAL, yBotAL, -ht),
-    wallPoint(frame, sBR, yBotBR, -ht),
-    wallPoint(frame, sBR, yBotBR, ht),
-    wallPoint(frame, sAL, yBotAL, ht),
-    [sAL, 0],
-    [sBR, 0],
-    [sBR, frame.thickness],
-    [sAL, frame.thickness],
+    wallPoint(frame, sA, yBotA, -ht),
+    wallPoint(frame, sB, yBotB, -ht),
+    wallPoint(frame, sB, yBotB, ht),
+    wallPoint(frame, sA, yBotA, ht),
+    [sA, 0],
+    [sB, 0],
+    [sB, frame.thickness],
+    [sA, frame.thickness],
     stage,
     buildOrder,
     anchor,
   );
 
-  // End caps (creating clean 3mm architectural shadow joints between CLT panels)
-  if (yTopAL - yBotAL > 1e-4) {
+  // Emit end caps ONLY on genuinely exposed vertical openings / wall ends (never at internal ridge seams!)
+  if (capLeft && hA > 1e-4) {
     core.addQuad(
-      wallPoint(frame, sAL, yBotAL, -ht),
-      wallPoint(frame, sAL, yBotAL, ht),
-      wallPoint(frame, sAL, yTopAL, ht),
-      wallPoint(frame, sAL, yTopAL, -ht),
+      wallPoint(frame, sA, yBotA, -ht),
+      wallPoint(frame, sA, yBotA, ht),
+      wallPoint(frame, sA, yTopA, ht),
+      wallPoint(frame, sA, yTopA, -ht),
       [0, 0],
       [frame.thickness, 0],
-      [frame.thickness, yTopAL - yBotAL],
-      [0, yTopAL - yBotAL],
+      [frame.thickness, hA],
+      [0, hA],
       stage,
       buildOrder,
       anchor,
       [-frame.tx, 0, -frame.tz],
     );
   }
-  if (yTopBR - yBotBR > 1e-4) {
+  if (capRight && hB > 1e-4) {
     core.addQuad(
-      wallPoint(frame, sBR, yBotBR, ht),
-      wallPoint(frame, sBR, yBotBR, -ht),
-      wallPoint(frame, sBR, yTopBR, -ht),
-      wallPoint(frame, sBR, yTopBR, ht),
+      wallPoint(frame, sB, yBotB, ht),
+      wallPoint(frame, sB, yBotB, -ht),
+      wallPoint(frame, sB, yTopB, -ht),
+      wallPoint(frame, sB, yTopB, ht),
       [0, 0],
       [frame.thickness, 0],
-      [frame.thickness, yTopBR - yBotBR],
-      [0, yTopBR - yBotBR],
+      [frame.thickness, hB],
+      [0, hB],
       stage,
       buildOrder,
       anchor,
@@ -961,7 +1241,7 @@ export interface BuildWallsContext {
 /**
  * Compiles all walls of `floor` into `floorBatcher` (below plate height),
  * `sectionCapBatcher` (dark Dollhouse cut strips at `elevationY + wallHeight`),
- * and `gableUpperBatcher` (triangular/sloped gable wall courses above plate height).
+ * and `gableUpperBatcher` (triangular/sloped gable wall courses & continuous pererub caps above plate height).
  */
 export function buildFloorWalls(ctx: BuildWallsContext): void {
   const { blueprint, config, floor, floorBatcher, sectionCapBatcher, gableUpperBatcher } = ctx;
@@ -971,6 +1251,7 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
   const floorPlateY = floor.elevationY + floor.wallHeight;
 
   const baseWallCount = Math.max(1, floor.walls.length);
+  const gableCandidateWalls = floor.walls.filter((w) => w.extendsToRoof);
 
   floor.walls.forEach((wall, wallIndex) => {
     const frame = computeWallFrame(wall, floor, config);
@@ -986,72 +1267,82 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
       ? buildWallRoofProfile(frame, floor, blueprint.roof, wall.maxTopY, blueprint.specs.floors, 'maxSafe')
       : null;
 
-    // Determine exact horizontal span `[sMin, sMax]` along wall axis
-    const ht = frame.halfThickness;
     const pererubExt = isClt ? 0 : metrics.pererubLengthM;
-    // Deterministic axis-dependent micro-inset eliminates coplanar Z-fighting at 90° corners & pererubs
     const isZDominant = Math.abs(frame.tz) > Math.abs(frame.tx);
-    const zAxisInset = isZDominant ? 0.0018 : 0;
-
-    // Verify pererub tails actually project OUTSIDE `floor.slabPolygon` (never into concave corners or collinear joins!)
     const hasSlab = floor.slabPolygon.length >= 3;
     const startTailPt = wallPoint(frame, -0.14, 0, 0);
     const endTailPt = wallPoint(frame, frame.length + 0.14, 0, 0);
-    const hasCollinearStructuralWallAt = (endpoint: Vec2): boolean => {
-      if (wall.role !== 'exterior' && wall.role !== 'load_bearing') return false;
-      for (const other of floor.walls) {
-        if (other.id === wall.id) continue;
-        if (other.role !== 'exterior' && other.role !== 'load_bearing') continue;
-        const touchesStart = Math.hypot(other.start[0] - endpoint[0], other.start[1] - endpoint[1]) < 0.06;
-        const touchesEnd = Math.hypot(other.end[0] - endpoint[0], other.end[1] - endpoint[1]) < 0.06;
-        if (!touchesStart && !touchesEnd) continue;
-        const odx = other.end[0] - other.start[0];
-        const odz = other.end[1] - other.start[1];
-        const olen = Math.hypot(odx, odz) || 1;
-        const dot = Math.abs((odx / olen) * frame.tx + (odz / olen) * frame.tz);
-        if (dot > 0.96) {
-          return true;
-        }
-      }
-      return false;
-    };
 
-    const collinearStart = hasCollinearStructuralWallAt(wall.start);
-    const collinearEnd = hasCollinearStructuralWallAt(wall.end);
+    const startJoint = analyzeWallEndpointJoint(
+      wall,
+      frame,
+      wall.start,
+      floor.walls,
+      metrics.thicknessM,
+      floor.slabPolygon,
+      isClt,
+    );
+    const endJoint = analyzeWallEndpointJoint(
+      wall,
+      frame,
+      wall.end,
+      floor.walls,
+      metrics.thicknessM,
+      floor.slabPolygon,
+      isClt,
+    );
 
     const effectivePererubStart =
+      !isClt &&
       Boolean(wall.pererubStart) &&
       (!hasSlab || !pointInPolygonXZ(startTailPt[0], startTailPt[2], floor.slabPolygon, 0.02)) &&
-      !collinearStart;
+      !startJoint.collinear;
     const effectivePererubEnd =
+      !isClt &&
       Boolean(wall.pererubEnd) &&
       (!hasSlab || !pointInPolygonXZ(endTailPt[0], endTailPt[2], floor.slabPolygon, 0.02)) &&
-      !collinearEnd;
+      !endJoint.collinear;
 
-    let sMin = 0;
-    let sMax = frame.length;
-    if (!isClt) {
-      if (effectivePererubStart) {
-        sMin = -pererubExt;
-      } else if (wall.role === 'exterior' && !collinearStart) {
-        sMin = -(ht - zAxisInset);
-      }
-      if (effectivePererubEnd) {
-        sMax = frame.length + pererubExt;
-      } else if (wall.role === 'exterior' && !collinearEnd) {
-        sMax = frame.length + (ht - zAxisInset);
-      }
+    let sMin: number;
+    let hideStartCap: boolean;
+    if (effectivePererubStart) {
+      sMin = -pererubExt;
+      hideStartCap = false;
     } else {
-      // Modern flush 90° CLT corners — zero corner pererubs, clean butt joints at collinear continuations
-      if ((wall.role === 'exterior' && !collinearStart) || effectivePererubStart) {
-        sMin = -(ht - zAxisInset);
-      }
-      if ((wall.role === 'exterior' && !collinearEnd) || effectivePererubEnd) {
-        sMax = frame.length + (ht - zAxisInset);
-      }
+      const resolved = resolveNonPererubEndpointSpan(
+        wall,
+        frame,
+        startJoint,
+        isZDominant,
+        true,
+        openings,
+      );
+      sMin = resolved.sBound;
+      hideStartCap = resolved.hideEndCap;
     }
 
-    // Stage assignment per assembly shader protocol
+    let sMax: number;
+    let hideEndCap: boolean;
+    if (effectivePererubEnd) {
+      sMax = frame.length + pererubExt;
+      hideEndCap = false;
+    } else {
+      const resolved = resolveNonPererubEndpointSpan(
+        wall,
+        frame,
+        endJoint,
+        isZDominant,
+        false,
+        openings,
+      );
+      sMax = resolved.sBound;
+      hideEndCap = resolved.hideEndCap;
+    }
+
+    if (sMax <= sMin + 1e-3) {
+      return;
+    }
+
     const mainStage =
       floor.level === 1
         ? wall.role === 'partition'
@@ -1103,6 +1394,8 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
         mainStage,
         wallOrderBase * 0.65,
         isZDominant,
+        hideStartCap,
+        hideEndCap,
       );
     } else {
       emitTimberCoursesRegion(
@@ -1125,17 +1418,160 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
         effectivePererubStart,
         effectivePererubEnd,
         isZDominant,
+        hideStartCap,
+        hideEndCap,
         startPererubMinY,
         endPererubMinY,
       );
     }
 
+    // Helper for iconic vertical white corner & load-bearing pererub end caps (`white_plank`)
+    // Strictly outside `[sMin, sMax]` -> ZERO side-face overlap with timber pererub & 29mm clear of hidden end-grain!
+    const emitWhiteCornerCap = (
+      targetBatcher: MeshBatcher,
+      sCapPos: number,
+      yMinCap: number,
+      yMaxCap: number,
+      clipProfile: WallRoofProfile | null,
+      capStage: number,
+    ): void => {
+      const cornerTrimRole: HouseMaterialRole =
+        config.trimColor === 'white_ral9003' || config.trimColor === 'chocolate_ears'
+          ? 'white_accent'
+          : 'trim';
+
+      const plankThickness = 0.028;
+      const plankWidth = frame.thickness + 0.024;
+      const axisT: Vec3 = [frame.tx, 0, frame.tz];
+      const axisU: Vec3 = [0, 1, 0];
+      const axisN: Vec3 = [frame.nx, 0, frame.nz];
+
+      const yBot = yMinCap + 0.002;
+      let yTop = yMaxCap - 0.002;
+      if (clipProfile) {
+        const ry = clipProfile.roofYAt(sCapPos);
+        if (ry !== null) {
+          yTop = Math.min(yTop, ry);
+        }
+      }
+      const plankHeight = yTop - yBot;
+      if (plankHeight <= 0.05) {
+        return;
+      }
+      const capCenter = wallPoint(frame, sCapPos, yBot + plankHeight * 0.5, 0);
+      targetBatcher
+        .bucket(cornerTrimRole)
+        .addOrientedBox(
+          capCenter,
+          axisT,
+          axisU,
+          axisN,
+          plankThickness,
+          plankHeight,
+          plankWidth,
+          capStage,
+          0.96,
+          [capCenter[0], yBot, capCenter[2]],
+        );
+    };
+
+    const usesWhitePlank =
+      !isClt &&
+      (wall.role === 'exterior' || wall.role === 'load_bearing') &&
+      blueprint.architecturalStyle.cornerCapMode === 'white_plank';
+
+    if (usesWhitePlank) {
+      // Positioned strictly outside sMin/sMax (`[sMin - 0.029, sMin - 0.001]` / `[sMax + 0.001, sMax + 0.029]`)
+      if (effectivePererubStart) {
+        emitWhiteCornerCap(
+          floorBatcher,
+          sMin - 0.015,
+          Math.max(floorBaseY, startPererubMinY),
+          effectiveMainTopY,
+          roofMaxSafeProfile,
+          mainStage,
+        );
+      }
+      if (effectivePererubEnd) {
+        emitWhiteCornerCap(
+          floorBatcher,
+          sMax + 0.015,
+          Math.max(floorBaseY, endPererubMinY),
+          effectiveMainTopY,
+          roofMaxSafeProfile,
+          mainStage,
+        );
+      }
+    }
+
     // Upper gable/cheek portion above plate height -> gableUpperBatcher (lifts with its roof layer in Dollhouse!)
     if (wall.extendsToRoof && roofProfile && roofProfile.spans.length > 0) {
-      const gableSMin = wall.role === 'exterior' && !collinearStart ? -(ht - zAxisInset) : 0;
-      const gableSMax =
-        wall.role === 'exterior' && !collinearEnd ? frame.length + (ht - zAxisInset) : frame.length;
       const isFloor1AnnexGable = floor.level === 1 && blueprint.specs.floors > 1;
+      const gableStartJoint = analyzeWallEndpointJoint(
+        wall,
+        frame,
+        wall.start,
+        isFloor1AnnexGable ? floor.walls : gableCandidateWalls,
+        metrics.thicknessM,
+        floor.slabPolygon,
+        isClt,
+      );
+      const gableEndJoint = analyzeWallEndpointJoint(
+        wall,
+        frame,
+        wall.end,
+        isFloor1AnnexGable ? floor.walls : gableCandidateWalls,
+        metrics.thicknessM,
+        floor.slabPolygon,
+        isClt,
+      );
+
+      // Continue projecting pererubs seamlessly into the gable above floorPlateY when covered by the roof!
+      const gablePererubStart =
+        effectivePererubStart &&
+        roofProfile.roofYAt(-pererubExt * 0.85) !== null &&
+        (roofProfile.roofYAt(-pererubExt * 0.85) ?? 0) > floorPlateY + 0.05;
+      const gablePererubEnd =
+        effectivePererubEnd &&
+        roofProfile.roofYAt(frame.length + pererubExt * 0.85) !== null &&
+        (roofProfile.roofYAt(frame.length + pererubExt * 0.85) ?? 0) > floorPlateY + 0.05;
+
+      let gableSMin: number;
+      let gableHideStartCap: boolean;
+      if (gablePererubStart) {
+        gableSMin = -pererubExt;
+        gableHideStartCap = false;
+      } else {
+        const res = resolveNonPererubEndpointSpan(
+          wall,
+          frame,
+          gableStartJoint,
+          isZDominant,
+          true,
+          openings,
+        );
+        gableSMin = res.sBound;
+        gableHideStartCap = res.hideEndCap;
+      }
+
+      let gableSMax: number;
+      let gableHideEndCap: boolean;
+      if (gablePererubEnd) {
+        gableSMax = frame.length + pererubExt;
+        gableHideEndCap = false;
+      } else {
+        const res = resolveNonPererubEndpointSpan(
+          wall,
+          frame,
+          gableEndJoint,
+          isZDominant,
+          false,
+          openings,
+        );
+        gableSMax = res.sBound;
+        gableHideEndCap = res.hideEndCap;
+      }
+
       const gableStage = isFloor1AnnexGable
         ? wall.role === 'partition'
           ? ASSEMBLY_STAGES.FLOOR1_INTERIOR
@@ -1156,7 +1592,7 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
         }
       }
 
-      if (maxRoofY > floorPlateY + 0.015) {
+      if (gableSMax > gableSMin + 1e-3 && maxRoofY > floorPlateY + 0.015) {
         if (isClt) {
           emitCltWallRegion(
             gableUpperBatcher,
@@ -1173,6 +1609,8 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
             gableStage,
             isFloor1AnnexGable ? 0.85 + wallOrderBase * 0.12 : 0.72 + wallOrderBase * 0.25,
             isZDominant,
+            gableHideStartCap,
+            gableHideEndCap,
           );
         } else {
           emitTimberCoursesRegion(
@@ -1192,10 +1630,39 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
             gableStage,
             isFloor1AnnexGable ? 0.92 : 0.7,
             isFloor1AnnexGable ? 0.99 : 0.98,
-            false,
-            false,
+            gablePererubStart,
+            gablePererubEnd,
             isZDominant,
+            gableHideStartCap,
+            gableHideEndCap,
+            floorPlateY,
+            floorPlateY,
+            !usesWhitePlank,
           );
+        }
+
+        // Continue white vertical pererub caps cleanly up to the gable roof soffit (e.g. Junko front/rear gables!)
+        if (usesWhitePlank) {
+          if (gablePererubStart) {
+            emitWhiteCornerCap(
+              gableUpperBatcher,
+              gableSMin - 0.015,
+              floorPlateY,
+              maxRoofY,
+              roofMaxSafeProfile,
+              gableStage,
+            );
+          }
+          if (gablePererubEnd) {
+            emitWhiteCornerCap(
+              gableUpperBatcher,
+              gableSMax + 0.015,
+              floorPlateY,
+              maxRoofY,
+              roofMaxSafeProfile,
+              gableStage,
+            );
+          }
         }
       }
     }
@@ -1212,65 +1679,6 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
       mainStage,
       isZDominant,
     );
-
-    // Signature vertical white corner trim boards (Begonia & Junko `white_plank`)
-    // Only on TRUE exterior convex corners (strictly outside slab, never collinear mid-wall or interior stubs),
-    // cleanly offset proud (+0.008m outside wall/pererub faces) and clipped cleanly to lower/upper roofs!
-    if (
-      !isClt &&
-      wall.role === 'exterior' &&
-      blueprint.architecturalStyle.cornerCapMode === 'white_plank'
-    ) {
-      const cornerTrimRole: HouseMaterialRole =
-        config.trimColor === 'white_ral9003' || config.trimColor === 'chocolate_ears'
-          ? 'white_accent'
-          : 'trim';
-
-      const plankThickness = 0.028;
-      // +0.008m proud on BOTH wall side faces (total +0.016m wider than wall thickness)
-      const plankWidth = frame.thickness + 0.016;
-      const axisT: Vec3 = [frame.tx, 0, frame.tz];
-      const axisU: Vec3 = [0, 1, 0];
-      const axisN: Vec3 = [frame.nx, 0, frame.nz];
-
-      const emitCornerPlank = (sPos: number, minClipY: number): void => {
-        const yBot = Math.max(floorBaseY + 0.002, minClipY);
-        let yTop = effectiveMainTopY - 0.002;
-        if (roofMaxSafeProfile) {
-          const ry = roofMaxSafeProfile.roofYAt(sPos);
-          if (ry !== null) {
-            yTop = Math.min(yTop, ry);
-          }
-        }
-        const plankHeight = yTop - yBot;
-        if (plankHeight <= 0.05) {
-          return;
-        }
-        const capCenter = wallPoint(frame, sPos, yBot + plankHeight * 0.5, 0);
-        floorBatcher
-          .bucket(cornerTrimRole)
-          .addOrientedBox(
-            capCenter,
-            axisT,
-            axisU,
-            axisN,
-            plankThickness,
-            plankHeight,
-            plankWidth,
-            mainStage,
-            0.96,
-            [capCenter[0], yBot, capCenter[2]],
-          );
-      };
-
-      if (effectivePererubStart) {
-        // Center at sMin - 0.008 -> outer face at sMin - 0.022 (proud!), back face at sMin + 0.006 (non-coplanar!)
-        emitCornerPlank(sMin - 0.008, startPererubMinY);
-      }
-      if (effectivePererubEnd) {
-        emitCornerPlank(sMax + 0.008, endPererubMinY);
-      }
-    }
   });
 }
 
@@ -1294,30 +1702,28 @@ function emitTimberCoursesRegion(
   effectivePererubStart: boolean,
   effectivePererubEnd: boolean,
   isZDominant: boolean,
+  hideStartCap: boolean,
+  hideEndCap: boolean,
   startPererubMinY = yRegionBot,
   endPererubMinY = yRegionBot,
+  emitPererubEndGrain = true,
 ): void {
-  const yInset = isZDominant ? 0.0018 : 0;
+  const yInset = isZDominant ? 0.004 : 0;
   const yEffBot = yRegionBot + yInset;
   const yEffTop = yRegionTop - yInset;
   const totalH = yEffTop - yEffBot;
   if (totalH <= 1e-4) {
     return;
   }
-  const thicknessInset = isZDominant ? 0.0018 : 0;
-  // Micro vertical course-seam shift on Z-dominant walls guarantees zero coplanar top/bottom caps or bevels at crossing corners
-  const seamShift = isZDominant ? 0.0024 : 0;
   const numCourses = Math.max(1, Math.ceil((yRegionTop - yRegionBot) / courseHeight));
   const coreRole: HouseMaterialRole = wall.role === 'exterior' ? 'facade_timber' : 'interior_wall';
 
   for (let c = 0; c < numCourses; c++) {
-    const rawY0 = c === 0 ? yEffBot : Math.max(yEffBot, yRegionBot + c * courseHeight + seamShift);
-    const rawY1 =
+    const y0 = c === 0 ? yEffBot : Math.max(yEffBot, yRegionBot + c * courseHeight);
+    const y1 =
       c === numCourses - 1
         ? yEffTop
-        : Math.min(yEffTop, yRegionBot + (c + 1) * courseHeight + seamShift);
-    const y0 = rawY0;
-    const y1 = rawY1;
+        : Math.min(yEffTop, yRegionBot + (c + 1) * courseHeight);
     if (y1 - y0 < 1e-4) {
       continue;
     }
@@ -1385,11 +1791,12 @@ function emitTimberCoursesRegion(
       const prevMid = i > 0 ? (bps[i - 1]! + sA) * 0.5 : null;
       const nextMid = i + 2 < bps.length ? (sB + bps[i + 2]!) * 0.5 : null;
       const leftExposed =
-        isStartBoundary ||
-        (prevMid !== null &&
+        (isStartBoundary && !hideStartCap) ||
+        (!isStartBoundary &&
+          prevMid !== null &&
           evaluateVerticalSegmentsAtS(
             prevMid,
-            y0,
+            effSegY0,
             y1,
             openings,
             roofProfile,
@@ -1397,11 +1804,12 @@ function emitTimberCoursesRegion(
             requireRoofCoverage,
           ).length === 0);
       const rightExposed =
-        isEndBoundary ||
-        (nextMid !== null &&
+        (isEndBoundary && !hideEndCap) ||
+        (!isEndBoundary &&
+          nextMid !== null &&
           evaluateVerticalSegmentsAtS(
             nextMid,
-            y0,
+            effSegY0,
             y1,
             openings,
             roofProfile,
@@ -1410,21 +1818,42 @@ function emitTimberCoursesRegion(
           ).length === 0);
 
       const capStartRole: HouseMaterialRole | null = leftExposed
-        ? isStartBoundary && effectivePererubStart
+        ? isStartBoundary && effectivePererubStart && emitPererubEndGrain
           ? 'end_grain_timber'
           : isPererubTail
             ? 'facade_timber'
             : coreRole
         : null;
       const capEndRole: HouseMaterialRole | null = rightExposed
-        ? isEndBoundary && effectivePererubEnd
+        ? isEndBoundary && effectivePererubEnd && emitPererubEndGrain
           ? 'end_grain_timber'
           : isPererubTail
             ? 'facade_timber'
             : coreRole
         : null;
 
+      // Determine whether an opening touches this strip directly above or below this course
+      let nearOpeningTop = false;
+      let nearOpeningBot = false;
+      for (const op of openings) {
+        if (sMid > op.s0 - 1e-3 && sMid < op.s1 + 1e-3) {
+          if (Math.abs(op.yBot - y1) < courseHeight * 1.05 || op.yBot < y1 + 0.02) {
+            nearOpeningTop = true;
+          }
+          if (Math.abs(op.maxTopY - effSegY0) < courseHeight * 1.05 || op.maxTopY > effSegY0 - 0.02) {
+            nearOpeningBot = true;
+          }
+        }
+      }
+
       for (const seg of linearSegs) {
+        const clippedTop = seg.yTopA < y1 - 1e-4 || seg.yTopB < y1 - 1e-4;
+        const clippedBot = seg.yBotA > y0 + 1e-4 || seg.yBotB > y0 + 1e-4;
+        // Skip buried horizontal course-to-course caps inside solid stacked timber walls!
+        // Saves ~4,000 hidden triangles per house & eliminates ~1,500 near-coplanar corner overlaps.
+        const emitTopCap = c === numCourses - 1 || clippedTop || nearOpeningTop;
+        const emitBottomCap = c === 0 || clippedBot || nearOpeningBot || tailClipMinY > y0 + 1e-4;
+
         emitBeveledCoursePrism(
           batcher,
           frame,
@@ -1438,10 +1867,11 @@ function emitTimberCoursesRegion(
           chamferM,
           capStartRole,
           capEndRole,
+          emitTopCap,
+          emitBottomCap,
           stage,
           buildOrder,
           isPererubTail,
-          thicknessInset,
         );
       }
     }
@@ -1463,14 +1893,15 @@ function emitCltWallRegion(
   stage: number,
   buildOrderBase: number,
   isZDominant: boolean,
+  hideStartCap: boolean,
+  hideEndCap: boolean,
 ): void {
-  const yInset = isZDominant ? 0.0018 : 0;
+  const yInset = isZDominant ? 0.004 : 0;
   const yEffBot = yRegionBot + yInset;
   const yEffTop = yRegionTop - yInset;
   if (yEffTop - yEffBot <= 1e-4) {
     return;
   }
-  const thicknessInset = isZDominant ? 0.0018 : 0;
 
   const rawBreakpoints: number[] = [];
   const panelJointSet = new Set<number>();
@@ -1524,8 +1955,40 @@ function emitCltWallRegion(
       continue;
     }
 
-    const seamLeft = panelJointSet.has(Math.round(sA * 1000));
-    const seamRight = panelJointSet.has(Math.round(sB * 1000));
+    const isStartBoundary = Math.abs(sA - sMin) < 1e-3;
+    const isEndBoundary = Math.abs(sB - sMax) < 1e-3;
+    const prevMid = i > 0 ? (bps[i - 1]! + sA) * 0.5 : null;
+    const nextMid = i + 2 < bps.length ? (sB + bps[i + 2]!) * 0.5 : null;
+
+    const leftExposed =
+      (isStartBoundary && !hideStartCap) ||
+      (!isStartBoundary &&
+        prevMid !== null &&
+        evaluateVerticalSegmentsAtS(
+          prevMid,
+          yEffBot,
+          yEffTop,
+          openings,
+          roofProfile,
+          wallMaxTopY,
+          requireRoofCoverage,
+        ).length === 0);
+    const rightExposed =
+      (isEndBoundary && !hideEndCap) ||
+      (!isEndBoundary &&
+        nextMid !== null &&
+        evaluateVerticalSegmentsAtS(
+          nextMid,
+          yEffBot,
+          yEffTop,
+          openings,
+          roofProfile,
+          wallMaxTopY,
+          requireRoofCoverage,
+        ).length === 0);
+
+    const seamLeft = !leftExposed && panelJointSet.has(Math.round(sA * 1000));
+    const seamRight = !rightExposed && panelJointSet.has(Math.round(sB * 1000));
     const order = Math.min(0.98, buildOrderBase + (i / segCount) * 0.3);
 
     for (const seg of linearSegs) {
@@ -1541,9 +2004,10 @@ function emitCltWallRegion(
         seg.yTopB,
         seamLeft,
         seamRight,
+        leftExposed,
+        rightExposed,
         stage,
         order,
-        thicknessInset,
       );
     }
   }
@@ -1570,8 +2034,8 @@ function emitWallSectionCap(
 
   const bps = dedupeSorted(rawBps, sMin, sMax);
   const ht = frame.halfThickness + (isZDominant ? 0.001 : 0.002);
-  // Offset +0.004m (+0.0055m for Z-dominant walls) above cut wall top so neither wall top nor crossing caps Z-fight!
-  const yCap = yCut + (isZDominant ? 0.0055 : 0.004);
+  // Offset +0.004m (+0.006m for Z-dominant walls) above cut wall top so neither wall top nor crossing caps Z-fight!
+  const yCap = yCut + (isZDominant ? 0.006 : 0.004);
   const capBucket = sectionCapBatcher.bucket('section_cap');
 
   for (let i = 0; i + 1 < bps.length; i++) {

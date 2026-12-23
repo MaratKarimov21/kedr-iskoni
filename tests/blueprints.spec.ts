@@ -235,11 +235,12 @@ describe('Catalog Blueprints — 1:1 Iskoni Architectural Fidelity', () => {
     expect(porches[0].declaredAreaM2).toBeCloseTo(6.19, 2);
     expect(porches[1].declaredAreaM2).toBeCloseTo(6.19, 2);
 
-    // Signature 3x3 white muntin windows
-    const windows3x3 = bp.floors[0].walls
+    // Three vertical and two horizontal bars on elevations 01, 02 and 04.
+    const windows = bp.floors[0].walls
       .flatMap((w) => w.openings)
-      .filter((o) => o.mullions?.cols === 3 && o.mullions?.rows === 3);
-    expect(windows3x3.length).toBeGreaterThanOrEqual(5);
+      .filter((o) => o.kind === 'window');
+    expect(windows).toHaveLength(5);
+    for (const window of windows) expect(window.mullions).toEqual({ cols: 4, rows: 3 });
 
     // Exact rooms including living room declaredAreaM2: 38.22 / displayAreaM2: 28.22
     const f1Rooms = bp.floors[0].rooms;

@@ -77,55 +77,80 @@ export function isPortraitMobileViewport(viewport?: CameraViewportSize): boolean
   return viewport.width < 768 || viewport.width / viewport.height < 0.88;
 }
 
-/**
- * Adapts desktop camera poses cleanly for portrait mobile screens (`width < 768` or `aspect < 0.88`):
- * widens distance (`1.35×` wide street, `1.26×` houses/floorplans) and shifts `target.y` slightly
- * downward (`-1.1m` in exterior modes) so the house sits cleanly in the upper `62%` above mobile HUD sheets.
- */
-function applyPortraitMobileFraming(
-  preset: CameraPresetSpec,
-  mode: SceneMode,
-  viewport?: CameraViewportSize,
-): CameraPresetSpec {
-  if (!isPortraitMobileViewport(viewport) || mode === 'HOUSE_POV') {
-    return preset;
+/** Signed HUD inset in CSS pixels. Landscape phones dock the project
+ * selector on the left and the house inspector on the right. */
+export function panelInset(mode: SceneMode, { width, height }: CameraViewportSize): number {
+  if (mode === 'HOUSE_POV') return 0;
+  if (width >= 1024) return mode === 'STREET_OVERVIEW' ? 0 : 376;
+  if (width >= 520 && height <= 500) return mode === 'STREET_OVERVIEW' ? -366 : 354;
+  return 0;
+}
+
+// Keep the full plan, including projecting entrance steps, between the
+// top controls and price strip. In landscape the side sheet uses no height.
+function planMargins({width, height}: CameraViewportSize): [number, number] {
+  if (width >= 1024) return [76, 128];
+  if (width >= 520 && height <= 500) return [56, 12];
+  return [width < 640 ? 118 : 88, 212];
+}
+
+export function verticalInset(mode: SceneMode, size: CameraViewportSize): number {
+  if (mode.includes('FLOORPLAN')) {
+    const [top, bottom] = planMargins(size);
+    return (bottom - top) / 2;
   }
+  return panelInset(mode, size) && size.width < 1024 ? -22 : 0;
+}
 
-  const isWideStreet = mode === 'STREET_OVERVIEW';
-  const isExteriorMode =
-    mode === 'STREET_OVERVIEW' ||
-    mode === 'HOUSE_EXTERIOR' ||
-    mode === 'CUSTOM_PLOT_BUILDER';
-
-  const aspect =
-    viewport && viewport.height > 0 ? viewport.width / viewport.height : 0.6;
-  const distScale = Math.min(
-    2.05,
-    Math.max(1.32, (isWideStreet ? 0.92 : 0.86) / Math.max(0.42, aspect)),
-  );
-  const targetYShift = isExteriorMode ? -0.95 : 0;
+/** Fit the short axis on phones. A wide vertical field of view lets us orbit
+ * close to the selected plot instead of flying behind the neighbouring house. */
+function frameViewport(preset: CameraPresetSpec, input: CameraPresetInput): CameraPresetSpec {
+  const { mode, viewport, selectedHouseId } = input;
+  if (!viewport?.width || !viewport.height || mode === 'HOUSE_POV') return preset;
+  const aspect = viewport.width / viewport.height;
+  const portrait = aspect < 0.94;
+  const isPlan = mode.includes('FLOORPLAN');
+  const street = mode === 'STREET_OVERVIEW';
+  if (portrait && street) {
+    // Look down the street so the plots stack along the long axis.
+    const target: Vec3 = [6, -3.6, -17.5];
+    const position: Vec3 = [54, 25, 10];
+    const fov = THREE.MathUtils.radToDeg(2 * Math.atan(0.36 / aspect));
+    return { ...preset, position, target, fov, enableStreetParallax: false };
+  }
 
   const dx = preset.position[0] - preset.target[0];
   const dy = preset.position[1] - preset.target[1];
   const dz = preset.position[2] - preset.target[2];
-
+  const start = Math.hypot(dx, dy, dz);
   const target: Vec3 = [
-    preset.target[0],
-    preset.target[1] + targetYShift,
+    preset.target[0] - (street ? 2.8 : 0),
+    preset.target[1] - (portrait && !isPlan ? 1.65 : 0),
     preset.target[2],
   ];
-  const position: Vec3 = [
-    target[0] + dx * distScale,
-    Math.max(1.8, target[1] + dy * distScale),
-    target[2] + dz * distScale,
-  ];
-
+  const width = selectedHouseId === 'begonia' ? 16.4 : selectedHouseId === 'acacia' ? 16.9 : 19.8;
+  const span = street ? 62 : isPlan ? (selectedHouseId === 'junko' ? 15.4 : 14.2) : width;
+  const inset = Math.abs(panelInset(mode, viewport));
+  const available = (viewport.width - inset) / viewport.width;
+  const required = span / (2 * TAN_HALF_EXTERIOR_FOV * aspect * available);
+  let base = Math.max(preset.dollyBaseDist, required);
+  if (isPlan) {
+    const [top, bottom] = planMargins(viewport);
+    const visibleY = Math.max(0.35, 1 - (top + bottom) / viewport.height);
+    const depth = selectedHouseId === 'junko' ? 17.6 : selectedHouseId === 'begonia' ? 14.5 :
+      selectedHouseId === 'acacia' ? 11.6 : preset.dollyBaseDist * TAN_HALF_EXTERIOR_FOV * 2;
+    base = Math.max(base, depth / (2 * TAN_HALF_EXTERIOR_FOV * visibleY));
+  }
+  const distance = !isPlan
+    ? Math.max(start, Math.min(base, street ? 73 : 27))
+    : computeDollyZoomDistance(base, preset.fov);
+  const fov = THREE.MathUtils.radToDeg(2 * Math.atan(base * TAN_HALF_EXTERIOR_FOV / distance));
+  const scale = distance / start;
   return {
-    ...preset,
-    position,
-    target,
-    dollyBaseDist: preset.dollyBaseDist * distScale,
-    maxDistance: Math.max(preset.maxDistance, Math.ceil(preset.maxDistance * distScale)),
+    ...preset, fov, target,
+    position: [target[0] + dx * scale, target[1] + dy * scale, target[2] + dz * scale],
+    dollyBaseDist: base,
+    maxDistance: Math.max(preset.maxDistance, distance * 1.5),
   };
 }
 
@@ -155,7 +180,7 @@ const EXTERIOR_HOUSE_PRESETS: Readonly<
     target: [0.4, 2.7, -15.5],
     exteriorBaseDist: 17.6,
     floorplanBaseDist: 17.2,
-    floorplanCenterOffsetXZ: [0.55, -0.55],
+    floorplanCenterOffsetXZ: [1.1, -0.55],
   },
   junko: {
     // Plot #3 at [22, 0, -16.0]: 3/4 front-right approach framing sloped trapezoidal gable windows & side terrace
@@ -163,7 +188,7 @@ const EXTERIOR_HOUSE_PRESETS: Readonly<
     target: [22.4, 2.9, -16.0],
     exteriorBaseDist: 19.3,
     floorplanBaseDist: 19.5,
-    floorplanCenterOffsetXZ: [0.7, -0.15],
+    floorplanCenterOffsetXZ: [1.32, -0.15],
   },
 };
 
@@ -452,7 +477,7 @@ function resolveDesktopCameraPreset(input: CameraPresetInput): CameraPresetSpec 
  */
 export function resolveCameraPreset(input: CameraPresetInput): CameraPresetSpec {
   const basePreset = resolveDesktopCameraPreset(input);
-  return applyPortraitMobileFraming(basePreset, input.mode, input.viewport);
+  return frameViewport(basePreset, input);
 }
 
 /**

@@ -132,7 +132,7 @@ void main() {
   float z = aSeed.z + cos( t * 0.44 + phase * 1.3 ) * sway * 0.85 + sin( t * 0.19 ) * 0.45;
 
   // Smooth ground & ceiling fade so flakes never pop at wrap boundaries
-  float verticalFade = smoothstep( 0.0, 0.9, y ) * smoothstep( uBoxSpan.y, uBoxSpan.y - 2.2, y );
+  float verticalFade = smoothstep( 0.0, 0.9, y ) * (1.0 - smoothstep( uBoxSpan.y - 2.2, uBoxSpan.y, y ));
 
   vec3 centerWorld = vec3( x, y, z );
 
@@ -144,13 +144,15 @@ void main() {
   vec3 worldPos = centerWorld + ( right * position.x + up * position.y ) * flakeScale;
 
   // Flakes drifting through street bollard corridor (|Z| < 6.2) or near showcase windows catch 2700K amber glow
-  float streetCorridor = exp( -pow( worldPos.z / 5.2, 2.0 ) ) * smoothstep( 6.5, 0.4, worldPos.y );
-  float windowBounce = exp( -pow( ( worldPos.z + 11.5 ) / 4.8, 2.0 ) ) * smoothstep( 7.0, 0.6, worldPos.y );
+  float streetOffset = worldPos.z / 5.2;
+  float windowOffset = (worldPos.z + 11.5) / 4.8;
+  float streetCorridor = exp( -streetOffset * streetOffset ) * (1.0 - smoothstep( 0.4, 6.5, worldPos.y ));
+  float windowBounce = exp( -windowOffset * windowOffset ) * (1.0 - smoothstep( 0.6, 7.0, worldPos.y ));
   vWarmLightMix = clamp( streetCorridor * 0.85 + windowBounce * 0.65, 0.0, 1.0 );
 
   vec4 mvPos = viewMatrix * vec4( worldPos, 1.0 );
   float camDist = -mvPos.z;
-  vDepthFade = verticalFade * smoothstep( 68.0, 14.0, camDist ) * smoothstep( 0.6, 2.4, camDist );
+  vDepthFade = verticalFade * (1.0 - smoothstep( 14.0, 68.0, camDist )) * smoothstep( 0.6, 2.4, camDist );
 
   gl_Position = projectionMatrix * mvPos;
 }
@@ -218,7 +220,7 @@ void main() {
   p = vec3( p.x, p.y * c2 - p.z * s2, p.y * s2 + p.z * c2 );
 
   vec3 worldPos = vec3( x, y, z ) + p;
-  vFade = smoothstep( 0.0, 0.8, y ) * smoothstep( spanY, spanY - 2.0, y );
+  vFade = smoothstep( 0.0, 0.8, y ) * (1.0 - smoothstep( spanY - 2.0, spanY, y ));
 
   gl_Position = projectionMatrix * viewMatrix * vec4( worldPos, 1.0 );
 }
@@ -329,10 +331,11 @@ export function WeatherParticles() {
 
   useFrame((_, delta) => {
     const dt = Math.min(Math.max(delta, 0), 0.1);
-    const { season, precipitationEnabled } = useSceneStore.getState();
+    const { season, mode, precipitationEnabled } = useSceneStore.getState();
+    const outdoors = precipitationEnabled && !mode.includes('FLOORPLAN') && mode !== 'HOUSE_POV';
 
-    const snowTarget = precipitationEnabled && season === 'winter' ? 1.0 : 0.0;
-    const leafTarget = precipitationEnabled && season === 'autumn' ? 0.94 : 0.0;
+    const snowTarget = outdoors && season === 'winter' ? 1.0 : 0.0;
+    const leafTarget = outdoors && season === 'autumn' ? 0.94 : 0.0;
 
     if (!hasInitializedFrameRef.current) {
       // Snap on frame 0 after URL hash hydration so non-winter `#cfg=` links show 0.0 snow immediately

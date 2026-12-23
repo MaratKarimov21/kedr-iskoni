@@ -11,6 +11,8 @@ import {
   buildCameraTransitionKey,
   computeDollyZoomDistance,
   isPortraitMobileViewport,
+  panelInset,
+  verticalInset,
   resolveCameraPreset,
 } from './cameraPresets';
 import type { CameraPresetSpec, CameraViewportSize } from './cameraPresets';
@@ -80,12 +82,13 @@ export function CameraRig() {
   const activePresetRef = useRef<CameraPresetSpec | null>(null);
   const hasInitializedRef = useRef(false);
   const isDollyZoomMorphingRef = useRef(false);
-  const currentDollyBaseDistRef = useRef(18.0);
+  const currentDollyBaseDistRef = useRef({ value: 18.0 });
   const targetDollyBaseDistRef = useRef(18.0);
   const isUserDraggingRef = useRef(false);
 
   // Normalized window pointer in [-1, 1] for subtle STREET_OVERVIEW focal parallax
   const pointerNdcRef = useRef(new THREE.Vector2(0, 0));
+  const hudOffset = useRef(new THREE.Vector2());
   const parallaxOffsetRef = useRef(new THREE.Vector2(0, 0));
 
   // MacBook Trackpad smart wheel/swipe + Shift+Left-Drag pan + pointer parallax listeners
@@ -282,7 +285,7 @@ export function CameraRig() {
     if (shouldRunDollyZoom && persp) {
       const startTanHalf = Math.tan(THREE.MathUtils.degToRad(persp.fov * 0.5));
       const startDist = Math.max(0.5, controls.distance);
-      currentDollyBaseDistRef.current = startDist * (startTanHalf / TAN_HALF_EXTERIOR_FOV);
+      currentDollyBaseDistRef.current.value = startDist * (startTanHalf / TAN_HALF_EXTERIOR_FOV);
       targetDollyBaseDistRef.current = preset.dollyBaseDist;
       isDollyZoomMorphingRef.current = true;
 
@@ -291,7 +294,7 @@ export function CameraRig() {
       controls.maxDistance = Math.max(preset.maxDistance, prevPreset?.maxDistance ?? 88, 88);
     } else {
       isDollyZoomMorphingRef.current = false;
-      currentDollyBaseDistRef.current = preset.dollyBaseDist;
+      currentDollyBaseDistRef.current.value = preset.dollyBaseDist;
       targetDollyBaseDistRef.current = preset.dollyBaseDist;
       // Widen bounds transiently when transitioning from POV (0.16m) or Floorplan (42m) to another mode
       if (!isFirstMount && prevPreset) {
@@ -321,7 +324,7 @@ export function CameraRig() {
       preset.target[2],
       !isFirstMount,
     );
-  }, [transitionKey, isPortraitMobile, camera]);
+  }, [transitionKey, isPortraitMobile, camera, size.width, size.height]);
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
@@ -332,6 +335,20 @@ export function CameraRig() {
 
     // 1. Smooth FOV damping & coupled Dolly-Zoom distance compensation
     if (camera instanceof THREE.PerspectiveCamera) {
+      // Offset the optical axis into the uncovered part of the canvas.
+      const side = panelInset(mode, size);
+      const vertical = verticalInset(mode, size);
+      damp2(hudOffset.current, [side * 0.5, vertical], 0.18, dt);
+      const { x, y } = hudOffset.current;
+      if (x || y) {
+        const view = camera.view;
+        if (!view?.enabled || view.offsetX !== x || view.offsetY !== y ||
+            view.width !== size.width || view.height !== size.height) {
+          camera.setViewOffset(size.width, size.height, x, y, size.width, size.height);
+        }
+      } else if (camera.view?.enabled) {
+        camera.clearViewOffset();
+      }
       const fovDiff = Math.abs(camera.fov - preset.fov);
       if (fovDiff > 0.015) {
         damp(camera, 'fov', preset.fov, 0.34, dt);
@@ -345,12 +362,11 @@ export function CameraRig() {
         if (isUserDraggingRef.current) {
           isDollyZoomMorphingRef.current = false;
         } else {
-          const baseObj = { value: currentDollyBaseDistRef.current };
+          const baseObj = currentDollyBaseDistRef.current;
           damp(baseObj, 'value', targetDollyBaseDistRef.current, 0.34, dt);
-          currentDollyBaseDistRef.current = baseObj.value;
 
           const compensatedDist = computeDollyZoomDistance(
-            currentDollyBaseDistRef.current,
+            baseObj.value,
             camera.fov,
           );
           controls.distance = THREE.MathUtils.clamp(
@@ -361,7 +377,7 @@ export function CameraRig() {
 
           if (
             Math.abs(camera.fov - preset.fov) <= 0.03 &&
-            Math.abs(currentDollyBaseDistRef.current - targetDollyBaseDistRef.current) <= 0.04
+            Math.abs(baseObj.value - targetDollyBaseDistRef.current) <= 0.04
           ) {
             isDollyZoomMorphingRef.current = false;
             controls.minDistance = preset.minDistance;

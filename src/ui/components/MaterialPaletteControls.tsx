@@ -21,15 +21,16 @@ import {
   TRIM_COLOR_LIST,
   WALL_SYSTEM_LIST,
 } from '@/domain/materials';
-import { formatRub } from '@/domain/pricing';
 import { playDraftingTickSound, playWoodClickSound } from '@/engine/audio';
 import { STAGE_TRACK_STEPS } from '../utils/captureSnapshot';
 import {
   buildColorSwatchStyle,
   buildWallGrainSwatchStyle,
   formatDecimalRu,
+  formatRubNbsp,
   formatShrinkageRu,
   formatWallPriceDeltaLabel,
+  toNbsp,
 } from '../utils/formatters';
 
 /**
@@ -115,20 +116,20 @@ export function WallSystemSelector({ value, onChange }: WallSystemSelectorProps)
                   ·
                 </span>
                 <span className="whitespace-nowrap">
-                  R {formatDecimalRu(wall.thermalResistanceR, 1)}
+                  R&nbsp;{formatDecimalRu(wall.thermalResistanceR, 1)}
                 </span>
                 <span aria-hidden="true" className="text-white/25">
                   ·
                 </span>
                 <span className="whitespace-nowrap">
-                  усадка {formatShrinkageRu(wall.shrinkagePercent)}
+                  усадка&nbsp;{formatShrinkageRu(wall.shrinkagePercent)}
                 </span>
               </div>
             </div>
 
             {/* Tabular Price Delta or База */}
             <span
-              className={`metric-mono shrink-0 text-[12px] ${
+              className={`metric-mono shrink-0 whitespace-nowrap text-[12px] ${
                 selected ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B]'
               }`}
             >
@@ -175,10 +176,10 @@ export function ColorFinishControls({
       {/* Facade Stain Swatches */}
       <div>
         <div className="flex items-baseline justify-between gap-2 text-[12px]">
-          <span className="text-[#8C939B]">Фасад</span>
-          <span className="text-[#EFECE6]">{activeFacade?.labelRu}</span>
+          <span className="shrink-0 text-[#8C939B]">Фасад</span>
+          <span className="text-right text-[#EFECE6]">{activeFacade?.labelRu}</span>
         </div>
-        <div className="mt-2 flex items-center gap-2.5">
+        <div className="mt-2 flex flex-wrap items-center gap-3 lg:gap-2.5">
           {FACADE_COLOR_LIST.map((swatch) => {
             const active = swatch.id === facadeColor;
             return (
@@ -193,7 +194,7 @@ export function ColorFinishControls({
                 aria-label={`Фасад: ${swatch.labelRu}`}
                 aria-pressed={active}
                 style={buildColorSwatchStyle(swatch, 'wood')}
-                className={`h-6 w-6 rounded-full border transition-all duration-150 ${
+                className={`h-8 w-8 rounded-full border transition-all duration-150 lg:h-6 lg:w-6 ${
                   active
                     ? 'border-white/50 ring-1 ring-[#EFECE6] ring-offset-2 ring-offset-[#0E1115]'
                     : 'border-white/15 opacity-85 hover:opacity-100'
@@ -207,18 +208,18 @@ export function ColorFinishControls({
       {/* Roof Color Swatches & Cladding Material */}
       <div>
         <div className="flex items-baseline justify-between gap-2 text-[12px]">
-          <span className="text-[#8C939B]">Кровля</span>
-          <span className="text-[#EFECE6]">
+          <span className="shrink-0 text-[#8C939B]">Кровля</span>
+          <span className="text-right text-[#EFECE6]">
             {activeRoofColor?.labelRu}
             {activeRoofColor?.ralCode && (
               <span className="metric-mono ml-1.5 whitespace-nowrap text-[11px] text-[#8C939B]">
-                {activeRoofColor.ralCode}
+                {toNbsp(activeRoofColor.ralCode)}
               </span>
             )}
           </span>
         </div>
 
-        <div className="mt-2 flex items-center gap-2.5">
+        <div className="mt-2 flex flex-wrap items-center gap-3 lg:gap-2.5">
           {ROOF_COLOR_LIST.map((swatch) => {
             const active = swatch.id === roofColor;
             return (
@@ -233,7 +234,7 @@ export function ColorFinishControls({
                 aria-label={`Цвет кровли: ${swatch.labelRu}`}
                 aria-pressed={active}
                 style={buildColorSwatchStyle(swatch, 'roof')}
-                className={`h-6 w-6 rounded-full border transition-all duration-150 ${
+                className={`h-8 w-8 rounded-full border transition-all duration-150 lg:h-6 lg:w-6 ${
                   active
                     ? 'border-white/50 ring-1 ring-[#EFECE6] ring-offset-2 ring-offset-[#0E1115]'
                     : 'border-white/15 opacity-85 hover:opacity-100'
@@ -254,7 +255,7 @@ export function ColorFinishControls({
             const deltaText =
               mat.priceDeltaPerM2Rub === 0
                 ? 'База'
-                : `+${formatRub(mat.priceDeltaPerM2Rub)}/м²`;
+                : `+${formatRubNbsp(mat.priceDeltaPerM2Rub)}/м²`;
             return (
               <button
                 key={mat.id}
@@ -264,7 +265,7 @@ export function ColorFinishControls({
                   onRoofMaterialChange(mat.id);
                 }}
                 title={`${mat.labelRu} (${deltaText})`}
-                className={`rounded-[5px] px-1.5 py-1.5 text-center text-[11.5px] transition-colors ${
+                className={`min-h-[36px] rounded-[5px] px-1.5 py-2 text-center text-[11.5px] transition-colors lg:min-h-0 lg:py-1.5 ${
                   active
                     ? 'bg-white/[0.1] font-medium text-[#EFECE6]'
                     : 'text-[#8C939B] hover:text-[#EFECE6]'
@@ -280,10 +281,10 @@ export function ColorFinishControls({
       {/* Window Casings & Trim Swatches */}
       <div>
         <div className="flex items-baseline justify-between gap-2 text-[12px]">
-          <span className="text-[#8C939B]">Наличники и свесы</span>
-          <span className="text-[#EFECE6]">{activeTrim?.labelRu}</span>
+          <span className="shrink-0 text-[#8C939B]">Наличники и свесы</span>
+          <span className="text-right text-[#EFECE6]">{activeTrim?.labelRu}</span>
         </div>
-        <div className="mt-2 flex items-center gap-2.5">
+        <div className="mt-2 flex flex-wrap items-center gap-3 lg:gap-2.5">
           {TRIM_COLOR_LIST.map((swatch) => {
             const active = swatch.id === trimColor;
             return (
@@ -298,7 +299,7 @@ export function ColorFinishControls({
                 aria-label={`Наличники: ${swatch.labelRu}`}
                 aria-pressed={active}
                 style={buildColorSwatchStyle(swatch, 'trim')}
-                className={`h-6 w-6 rounded-full border transition-all duration-150 ${
+                className={`h-8 w-8 rounded-full border transition-all duration-150 lg:h-6 lg:w-6 ${
                   active
                     ? 'border-white/50 ring-1 ring-[#EFECE6] ring-offset-2 ring-offset-[#0E1115]'
                     : 'border-white/18 opacity-85 hover:opacity-100'
@@ -324,7 +325,7 @@ export function ColorFinishControls({
                     playWoodClickSound();
                     onFoundationTypeChange(fnd.id);
                   }}
-                  className={`relative flex w-full items-center justify-between gap-3 py-2 pl-3 pr-1.5 text-left text-[12px] transition-colors ${
+                  className={`relative flex min-h-[40px] w-full items-center justify-between gap-3 py-2.5 pl-3 pr-1.5 text-left text-[12px] transition-colors lg:min-h-0 lg:py-2 ${
                     active
                       ? 'bg-white/[0.04] font-medium text-[#EFECE6]'
                       : 'text-[#8C939B] hover:bg-white/[0.025] hover:text-[#EFECE6]'
@@ -344,7 +345,7 @@ export function ColorFinishControls({
                   >
                     {fnd.priceDeltaPerM2Rub === 0
                       ? 'База'
-                      : `+${formatRub(fnd.priceDeltaPerM2Rub)}/м²`}
+                      : `+${formatRubNbsp(fnd.priceDeltaPerM2Rub)}/м²`}
                   </span>
                 </button>
               );
@@ -382,8 +383,8 @@ export function FloorRoomExplication({
   return (
     <div className="mt-3">
       <div className="mb-1.5 flex items-baseline justify-between text-[11.5px] text-[#8C939B]">
-        <span>Экспликация {floorSpec.level} этажа</span>
-        <span className="metric-mono">{floorSpec.rooms.length} пом.</span>
+        <span>Экспликация {floorSpec.level}&nbsp;этажа</span>
+        <span className="metric-mono whitespace-nowrap">{floorSpec.rooms.length}&nbsp;пом.</span>
       </div>
 
       <div className="divide-y divide-white/[0.06] border-y border-white/[0.08]">
@@ -419,7 +420,7 @@ export function FloorRoomExplication({
                       },
                 );
               }}
-              className={`relative flex w-full items-baseline justify-between gap-3 px-2 py-1.5 text-left text-[12px] transition-colors ${
+              className={`relative flex min-h-[38px] w-full items-center justify-between gap-3 px-2 py-2 text-left text-[12px] transition-colors lg:min-h-0 lg:items-baseline lg:py-1.5 ${
                 isHovered
                   ? 'bg-white/[0.06] text-[#EFECE6]'
                   : 'text-[#EFECE6]/85 hover:bg-white/[0.035]'
@@ -437,7 +438,7 @@ export function FloorRoomExplication({
                   isHovered ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B]'
                 }`}
               >
-                {area > 0 ? `${formatDecimalRu(area, 1)} м²` : '—'}
+                {area > 0 ? `${formatDecimalRu(area, 1)}\u00A0м²` : '—'}
               </span>
             </button>
           );
@@ -451,6 +452,8 @@ interface MobileConstructionStagesProps {
   readonly pricing: PricingResult;
   readonly activeMilestoneStage: MilestoneStageIndex;
   readonly onSelectStage: (stage: MilestoneStageIndex) => void;
+  readonly defaultBomOpen?: boolean;
+  readonly standalone?: boolean;
 }
 
 /**
@@ -461,13 +464,19 @@ export function MobileConstructionStages({
   pricing,
   activeMilestoneStage,
   onSelectStage,
+  defaultBomOpen = false,
+  standalone = false,
 }: MobileConstructionStagesProps) {
-  const [bomOpen, setBomOpen] = useState(false);
+  const [bomOpen, setBomOpen] = useState(defaultBomOpen);
 
   return (
-    <section className="border-t border-white/[0.08] pt-4 lg:hidden">
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="section-label">Этапы строительства и оплата</p>
+    <section
+      className={`lg:hidden ${
+        standalone ? '' : 'border-t border-white/[0.08] pt-4'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className="section-label whitespace-nowrap">Поэтапная оплата</p>
         <button
           type="button"
           onClick={() => {
@@ -475,9 +484,9 @@ export function MobileConstructionStages({
             setBomOpen((prev) => !prev);
           }}
           aria-expanded={bomOpen}
-          className="flex items-center gap-1 text-[11.5px] text-[#8C939B] transition-colors hover:text-[#EFECE6]"
+          className="flex min-h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 text-[11.5px] text-[#8C939B] transition-colors hover:text-[#EFECE6]"
         >
-          <span>Ведомость сметы</span>
+          <span>{bomOpen ? 'Ведомость' : 'Ведомость сметы'}</span>
           {bomOpen ? (
             <ChevronUp strokeWidth={1.5} className="h-3.5 w-3.5" />
           ) : (
@@ -489,7 +498,7 @@ export function MobileConstructionStages({
       <div
         role="group"
         aria-label="Этапы строительства"
-        className="mt-2.5 grid grid-cols-2 gap-1.5"
+        className="mt-2 grid grid-cols-2 gap-1.5"
       >
         {pricing.milestones.map((m) => {
           const isSelected = m.stageIndex === activeMilestoneStage;
@@ -501,7 +510,7 @@ export function MobileConstructionStages({
               key={m.id}
               type="button"
               onClick={() => onSelectStage(m.stageIndex)}
-              className={`flex flex-col justify-between rounded-md border px-2.5 py-2 text-left transition-colors ${
+              className={`flex min-h-[54px] flex-col justify-between rounded-md border px-2.5 py-2 text-left transition-colors ${
                 isSelected
                   ? 'border-[#C4935F]/55 bg-white/[0.07] text-[#EFECE6]'
                   : isReached
@@ -510,16 +519,23 @@ export function MobileConstructionStages({
               }`}
             >
               <div className="flex items-baseline justify-between gap-1 text-[11.5px]">
-                <span className="font-medium">
+                <span className="truncate font-medium">
                   <span className="metric-mono mr-1 text-[10.5px] text-[#C4935F]">
                     {step.roman}
                   </span>
                   {step.labelRu}
                 </span>
-                <span className="metric-mono text-[10.5px] text-[#8C939B]">{step.share}</span>
+                <span className="metric-mono shrink-0 text-[10px] text-[#8C939B]">
+                  {step.share}
+                </span>
               </div>
-              <div className="metric-mono mt-1 text-[11px] text-[#8C939B]">
-                {formatRub(m.amountRub)}
+              <div className="metric-mono mt-1 flex items-baseline justify-between gap-1 text-[10.5px] min-[360px]:text-[11px]">
+                <span className="whitespace-nowrap text-[#EFECE6]/90">
+                  {formatRubNbsp(m.amountRub)}
+                </span>
+                <span className=" hidden whitespace-nowrap text-[10px] text-[#8C939B] min-[380px]:inline">
+                  {m.durationDays}&nbsp;дн.
+                </span>
               </div>
             </button>
           );
@@ -528,34 +544,47 @@ export function MobileConstructionStages({
 
       {bomOpen && (
         <div className="mt-3 rounded-md border border-white/[0.08] bg-white/[0.02] p-3 text-[11.5px]">
-          <div className="metric-mono mb-2 flex flex-wrap gap-x-2.5 gap-y-1 border-b border-white/[0.07] pb-2 text-[10.5px] text-[#8C939B]">
-            <span className="whitespace-nowrap">
-              Древесина {formatDecimalRu(pricing.bom.wallVolumeM3, 1)} м³
-            </span>
-            <span>·</span>
-            <span className="whitespace-nowrap">
-              Кровля {formatDecimalRu(pricing.bom.roofAreaM2, 1)} м²
-            </span>
-            <span>·</span>
-            <span className="whitespace-nowrap">
-              Окна {formatDecimalRu(pricing.bom.glazingAreaM2, 1)} м²
-            </span>
-          </div>
+          <dl className="metric-mono mb-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 border-b border-white/[0.07] pb-2.5 text-[11px]">
+            <div className="flex items-baseline justify-between gap-1.5">
+              <dt className="font-sans text-[10.5px] text-[#8C939B]">Древесина</dt>
+              <dd className="whitespace-nowrap text-[#EFECE6]">
+                {formatDecimalRu(pricing.bom.wallVolumeM3, 1)}&nbsp;м³
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-1.5">
+              <dt className="font-sans text-[10.5px] text-[#8C939B]">Кровля</dt>
+              <dd className="whitespace-nowrap text-[#EFECE6]">
+                {formatDecimalRu(pricing.bom.roofAreaM2, 1)}&nbsp;м²
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-1.5">
+              <dt className="font-sans text-[10.5px] text-[#8C939B]">Остекление</dt>
+              <dd className="whitespace-nowrap text-[#EFECE6]">
+                {formatDecimalRu(pricing.bom.glazingAreaM2, 1)}&nbsp;м²
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-1.5">
+              <dt className="font-sans text-[10.5px] text-[#8C939B]">Утепление</dt>
+              <dd className="whitespace-nowrap text-[#EFECE6]">
+                {formatDecimalRu(pricing.bom.insulationVolumeM3, 1)}&nbsp;м³
+              </dd>
+            </div>
+          </dl>
 
           <div className="divide-y divide-white/[0.06]">
             {pricing.items.map((item) => (
               <div
                 key={item.id}
-                className="flex items-baseline justify-between gap-2.5 py-1.5"
+                className="flex items-baseline justify-between gap-2.5 py-2"
               >
                 <div className="min-w-0 flex-1">
-                  <span className="text-[#EFECE6]/90">{item.labelRu}</span>
-                  <span className="metric-mono ml-1.5 whitespace-nowrap text-[10.5px] text-[#8C939B]">
-                    {item.quantityLabelRu}
-                  </span>
+                  <div className="leading-snug text-[#EFECE6]/92">{item.labelRu}</div>
+                  <div className="metric-mono mt-0.5 text-[10.5px] text-[#8C939B]">
+                    {toNbsp(item.quantityLabelRu)}
+                  </div>
                 </div>
-                <span className="metric-mono shrink-0 text-[#EFECE6]">
-                  {formatRub(item.amountRub)}
+                <span className="metric-mono shrink-0 whitespace-nowrap font-medium text-[#EFECE6]">
+                  {formatRubNbsp(item.amountRub)}
                 </span>
               </div>
             ))}

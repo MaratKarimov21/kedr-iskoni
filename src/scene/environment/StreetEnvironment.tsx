@@ -1,3 +1,4 @@
+import { usePlotVisibility } from '../camera/usePlotVisibility';
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -60,7 +61,7 @@ interface BollardPlacement {
 }
 
 const STREET_BOLLARDS: readonly BollardPlacement[] = [
-  // North curb bollards framing Plots #1, #2, #3 (1 central soft fill PointLight matching 1 per focused house -> zero shader recompile!)
+  // North curb bollards framing Plots #1, #2, #3 (one soft fill light matching the focused house -> zero shader recompile!)
   { x: -31.5, z: -4.15 },
   { x: -22.6, z: -4.15 },
   { x: -12.2, z: -4.15 },
@@ -360,8 +361,10 @@ function ArchitecturalSuvSilhouette({
 export function StreetEnvironment() {
   const bermGroupRef = useRef<THREE.Group>(null);
   const sleighGroupRef = useRef<THREE.Group>(null);
-  const westStreetLightRef = useRef<THREE.PointLight>(null);
-  const eastStreetLightRef = useRef<THREE.PointLight>(null);
+  const begoniaRef = usePlotVisibility(STREET_PLOTS[0]!);
+  const acaciaRef = usePlotVisibility(STREET_PLOTS[1]!);
+  const junkoRef = usePlotVisibility(STREET_PLOTS[2]!);
+  const streetLightRef = useRef<THREE.PointLight>(null);
 
   // Shared procedural PBR surface sets
   const terrainTex = useMemo(() => getTerrainGroundTextures(), []);
@@ -717,18 +720,12 @@ export function StreetEnvironment() {
     firepitEmberMat.emissiveIntensity = (1.35 + glow * 1.45) * flicker;
     firepitPoolUniforms.uPoolStrength.value = 0.54 * flicker;
 
-    // Constant NUM_POINT_LIGHTS=2 invariant across all modes (zero Three.js shader recompiles!):
-    // - STREET_OVERVIEW: 2 street fill PointLights active + 0 house interior PointLights = 2 total
-    // - Focused house / Plot #4: 0 street fill PointLights + 2 focused house interior PointLights = 2 total
+    // Match the single interior light enabled when a house is selected.
     const isOverview = state.mode === 'STREET_OVERVIEW';
 
-    if (westStreetLightRef.current) {
-      westStreetLightRef.current.visible = isOverview;
-      westStreetLightRef.current.intensity = isOverview ? glow * 2.6 : 0;
-    }
-    if (eastStreetLightRef.current) {
-      eastStreetLightRef.current.visible = isOverview;
-      eastStreetLightRef.current.intensity = isOverview ? glow * 2.6 : 0;
+    if (streetLightRef.current) {
+      streetLightRef.current.visible = isOverview;
+      streetLightRef.current.intensity = isOverview ? glow * 2.6 : 0;
     }
   });
 
@@ -912,7 +909,7 @@ export function StreetEnvironment() {
           </mesh>
           {b.hasPointLight && (
             <pointLight
-              ref={b.x < 0 ? westStreetLightRef : eastStreetLightRef}
+              ref={streetLightRef}
               position={[0, 1.35, 0]}
               color="#EDA958"
               intensity={2.6}
@@ -928,7 +925,7 @@ export function StreetEnvironment() {
              Lit larch pathway, timber carport pergola + snow-dusted SUV,
              pine underbrush, handcrafted cedar bird feeder.
          ===================================================================== */}
-      <group name="plot-1-begonia-story">
+      <group ref={begoniaRef} name="plot-1-begonia-story">
         {/* Lit larch pathway from curb (-4.45) to front porch steps ([-21, 0, -9.5]) */}
         {begoniaWalkPlanks.map((zPos, idx) => (
           <mesh
@@ -1050,7 +1047,7 @@ export function StreetEnvironment() {
              classic wooden winter sleigh, silver chimney smoke above [0, 7.6, -16],
              and 2700K glazed-bay amber bounce pool on snow at [0, 0.2, -9].
          ===================================================================== */}
-      <group name="plot-2-acacia-story">
+      <group ref={acaciaRef} name="plot-2-acacia-story">
         {/* Architectural dark-metal & horizontal-planken low front perimeter fence */}
         {(
           [
@@ -1179,7 +1176,7 @@ export function StreetEnvironment() {
              glowing embers & lounge benches near right terrace ([+30.2, 0, -15]),
              up-lit birch trunks, and executive SUV on heated apron ([+14.5, 0, -9.5]).
          ===================================================================== */}
-      <group name="plot-3-junko-story">
+      <group ref={junkoRef} name="plot-3-junko-story">
         {/* Grounding contact shadow beneath executive SUV on heated driveway */}
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[14.5, 0.024, -9.5]} material={radialAoMat} renderOrder={2}>
           <planeGeometry args={[2.8, 5.2]} />

@@ -229,6 +229,25 @@
     transition: transform 140ms var(--ease-architectural), background-color 140ms ease;
   }
 
+  /* Увеличенная сенсорная зона 28px и бегунок 18px на тач-экранах */
+  @media (pointer: coarse) {
+    .arch-slider {
+      height: 28px;
+      background: linear-gradient(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.16))
+        no-repeat center / 100% 2px;
+    }
+
+    .arch-slider::-webkit-slider-thumb {
+      width: 18px;
+      height: 18px;
+    }
+
+    .arch-slider::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+    }
+  }
+
   .hairline {
     border-color: var(--hairline);
   }
@@ -286,6 +305,35 @@
 
   .text-balance {
     text-wrap: balance;
+  }
+}
+
+/* Горизонтальный режим телефона (например 708×360 / 844×390):
+   боковые карточки оставляют центр и левую часть 3D-сцены открытыми */
+@media (max-width: 1023px) and (max-height: 500px) and (min-width: 520px) {
+  .arch-landscape-street {
+    left: 0.625rem !important;
+    right: auto !important;
+    bottom: 0.5rem !important;
+    width: min(356px, calc(100vw - 1.25rem)) !important;
+    max-height: calc(100dvh - 56px) !important;
+  }
+
+  .arch-landscape-inspector {
+    left: auto !important;
+    right: 0.625rem !important;
+    bottom: 0.5rem !important;
+    width: min(344px, calc(100vw - 1.25rem)) !important;
+  }
+
+  .arch-landscape-inspector[data-expanded="true"] {
+    top: 52px !important;
+    max-height: calc(100dvh - 60px) !important;
+  }
+
+  .arch-landscape-inspector[data-expanded="false"] {
+    top: auto !important;
+    max-height: calc(100dvh - 56px) !important;
   }
 }
 

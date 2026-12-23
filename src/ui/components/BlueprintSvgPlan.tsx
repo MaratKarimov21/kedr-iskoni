@@ -263,18 +263,21 @@ function SingleFloorCadSvg({
 
   return (
     <div
-      className={`flex flex-col rounded-lg border p-3.5 ${
+      className={`flex min-w-0 flex-col rounded-lg border p-3 sm:p-3.5 ${
         paper
           ? 'border-[#D8D3CA] bg-[#FAF8F5] text-[#181C20]'
           : 'border-white/[0.08] bg-[#0D1014] text-[#EFECE6]'
       }`}
     >
-      <div className="mb-2 flex items-baseline justify-between border-b border-current/10 pb-1.5">
-        <span className="font-serif text-[15px] font-medium">
-          План {floor.level} этажа (отм. +{formatDecimalRu(floor.elevationY, 2)} м)
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-b border-current/10 pb-1.5">
+        <span className="font-serif text-[14.5px] font-medium sm:text-[15px]">
+          План {floor.level}&nbsp;этажа{' '}
+          <span className="whitespace-nowrap">
+            (отм.&nbsp;+{formatDecimalRu(floor.elevationY, 2)}&nbsp;м)
+          </span>
         </span>
-        <span className="metric-mono text-[10.5px] opacity-70">
-          высота стен {formatDecimalRu(floor.wallHeight, 2)} м
+        <span className="metric-mono whitespace-nowrap text-[10.5px] opacity-70">
+          высота стен&nbsp;{formatDecimalRu(floor.wallHeight, 2)}&nbsp;м
         </span>
       </div>
 

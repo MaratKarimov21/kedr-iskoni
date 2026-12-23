@@ -9,7 +9,6 @@ export {
 
 export {
   GlobalAtmosphereUniforms,
-  GlobalCameraOcclusionUniforms,
   GlobalSeasonalUniforms,
   computeInteriorGlowTarget,
   patchCameraTreeOcclusion,
@@ -18,7 +17,6 @@ export {
   updateGlobalSeasonalUniforms,
 } from './seasonalShaderPatch';
 export type {
-  GlobalCameraOcclusionUniformMap,
   GlobalSeasonalUniformMap,
   PatchSeasonalMaterialOptions,
 } from './seasonalShaderPatch';

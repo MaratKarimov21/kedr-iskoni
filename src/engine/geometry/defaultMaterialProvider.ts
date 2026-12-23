@@ -164,6 +164,7 @@ export function createDefaultHouseMaterialProvider(): HouseMaterialProvider {
           opacity: 0.34,
           reflectivity: 0.9,
           depthWrite: false,
+          side: THREE.DoubleSide,
         });
 
       case 'floor_oak':

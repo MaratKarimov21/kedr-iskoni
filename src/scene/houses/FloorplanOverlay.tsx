@@ -1,5 +1,5 @@
 import { Line } from '@react-three/drei';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -99,17 +99,17 @@ function createRoomLabelTexture(
 
       // Room Cyrillic title
       ctx.fillStyle = '#F2ECE1';
-      const titleFontPx = nameRu.length > 13 ? 34 : 39;
+      const titleFontPx = nameRu.length > 13 ? 40 : 47;
       ctx.font = `600 ${titleFontPx}px "Golos Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(nameRu, 256, 66);
+      ctx.fillText(nameRu, 256, 66, 446);
 
       // Tabular architectural area metric
       ctx.fillStyle = isHovered ? '#FFD28E' : '#EDA958';
       ctx.font =
         '600 31px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace';
-      ctx.fillText(areaLabelRu, 256, 120);
+      ctx.fillText(areaLabelRu, 256, 120, 446);
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -130,13 +130,35 @@ function createRoomLabelTexture(
 }
 
 /** Creates a crisp HiDPI POV portal caption badge (`👁 Второй свет`). */
-function createPovBadgeTexture(labelRu: string, isHovered: boolean): THREE.Texture {
+function createPovBadgeTexture(labelRu: string, isHovered: boolean, compact: boolean): THREE.Texture {
   if (typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 128;
     const ctx = canvas.getContext('2d');
     if (ctx) {
+      if (compact) {
+        canvas.width = 128;
+        ctx.beginPath();
+        ctx.arc(64, 64, 59, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(17, 26, 34, 0.9)';
+        ctx.fill();
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#F2CAA2';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(20, 64);
+        ctx.quadraticCurveTo(64, 10, 108, 64);
+        ctx.quadraticCurveTo(64, 118, 20, 64);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(64, 64, 14, 0, Math.PI * 2);
+        ctx.fillStyle = '#F2CAA2';
+        ctx.fill();
+        const badge = new THREE.CanvasTexture(canvas);
+        badge.colorSpace = THREE.SRGBColorSpace;
+        return badge;
+      }
       ctx.clearRect(0, 0, 512, 128);
 
       drawRoundedRect(ctx, 12, 16, 488, 96, 48);
@@ -201,6 +223,7 @@ function InteractiveRoomZone({
   readonly room: RoomSpec;
   readonly deckElevationY: number;
 }) {
+  const compact = useThree((s) => s.size.width < 768);
   const hoveredRoomId = useSceneStore((s) =>
     s.hoveredRoom?.houseId === houseId ? s.hoveredRoom.roomId : null,
   );
@@ -218,6 +241,7 @@ function InteractiveRoomZone({
 
   const [labelTexture, setLabelTexture] = useState<THREE.Texture | null>(null);
   useEffect(() => {
+    if (compact) return;
     const tex = createRoomLabelTexture(
       room.nameRu,
       areaLabelRu,
@@ -228,7 +252,7 @@ function InteractiveRoomZone({
     return () => {
       tex.dispose();
     };
-  }, [room.nameRu, areaLabelRu, isHovered, room.isExterior]);
+  }, [room.nameRu, areaLabelRu, isHovered, room.isExterior, compact]);
 
   const [hitGeometry, setHitGeometry] = useState<THREE.ShapeGeometry | null>(null);
   useEffect(() => {
@@ -261,7 +285,7 @@ function InteractiveRoomZone({
     return pts;
   }, [room.polygon, deckElevationY]);
 
-  const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
+  const handlePointerOver = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
     e.stopPropagation();
     if (useSceneStore.getState().hoveredRoom?.roomId !== room.id) {
       playDraftingTickSound();
@@ -273,7 +297,7 @@ function InteractiveRoomZone({
       areaM2: Number(effectiveArea.toFixed(2)),
       floor: floorSpec.level,
     });
-    if (typeof document !== 'undefined') {
+    if (!compact && typeof document !== 'undefined') {
       document.body.style.cursor = 'pointer';
     }
   };
@@ -303,8 +327,11 @@ function InteractiveRoomZone({
           rotation={[-Math.PI / 2, 0, 0]}
           position={[0, deckElevationY + 0.03, 0]}
           renderOrder={18}
-          onPointerOver={handlePointerOver}
-          onPointerOut={handlePointerOut}
+          onPointerOver={compact ? undefined : handlePointerOver}
+          onPointerOut={compact ? undefined : handlePointerOut}
+          onClick={compact ? (event) => {
+            if (event.delta <= 5) handlePointerOver(event);
+          } : undefined}
         >
           <meshBasicMaterial
             color="#EDA958"
@@ -328,7 +355,7 @@ function InteractiveRoomZone({
       )}
 
       {/* Floating HiDPI CanvasTexture Cyrillic room label badge */}
-      {labelTexture && (
+      {!compact && labelTexture && (
         <sprite
           position={[room.labelPosition[0], labelY, room.labelPosition[1]]}
           scale={badgeScale}
@@ -356,6 +383,7 @@ function PovPortalMedallion({
   readonly floorElevationY: number;
   readonly phaseOffset: number;
 }) {
+  const compact = useThree((s) => s.size.width < 768);
   const enterPovPortal = useSceneStore((s) => s.enterPovPortal);
   const [hovered, setHovered] = useState(false);
   const [badgeTexture, setBadgeTexture] = useState<THREE.Texture | null>(null);
@@ -364,12 +392,12 @@ function PovPortalMedallion({
   const orbRef = useRef<THREE.Mesh>(null);
 
   useEffect(() => {
-    const tex = createPovBadgeTexture(portal.labelRu, hovered);
+    const tex = createPovBadgeTexture(portal.labelRu, hovered, compact);
     setBadgeTexture(tex);
     return () => {
       tex.dispose();
     };
-  }, [portal.labelRu, hovered]);
+  }, [portal.labelRu, hovered, compact]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime() * 2.4 + phaseOffset;
@@ -406,6 +434,7 @@ function PovPortalMedallion({
     if (typeof document !== 'undefined') {
       document.body.style.cursor = '';
     }
+    if (e.delta > 5) return;
     playWoodClickSound();
     enterPovPortal(portal.id, portal.floor);
   };
@@ -481,7 +510,7 @@ function PovPortalMedallion({
       {badgeTexture && (
         <sprite
           position={[0, 1.06, 0]}
-          scale={hovered ? [1.96, 0.49, 1] : [1.76, 0.44, 1]}
+          scale={compact ? [1.1, 1.1, 1] : hovered ? [1.96, 0.49, 1] : [1.76, 0.44, 1]}
           renderOrder={28}
           onPointerOver={handlePointerOver}
           onPointerOut={handlePointerOut}
