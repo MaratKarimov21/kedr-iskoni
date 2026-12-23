@@ -5,8 +5,10 @@ import { useSceneStore } from '@/store';
 import { ArchitecturalPassportModal } from './components/ArchitecturalPassportModal';
 import { AtmosphereDock } from './components/AtmosphereDock';
 import { BottomPriceBar } from './components/BottomPriceBar';
+import { CameraControlPad } from './components/CameraControlPad';
 import { CustomBuilderPanel } from './components/CustomBuilderPanel';
 import { HouseInspectorPanel } from './components/HouseInspectorPanel';
+import { IntroPreloader } from './components/IntroPreloader';
 import { PovOverlayBar } from './components/PovOverlayBar';
 import { StreetOverviewOverlay } from './components/StreetOverviewOverlay';
 import { ThermalXrayModal } from './components/ThermalXrayModal';
@@ -18,10 +20,13 @@ import {
 
 /**
  * Architectural HUD root for «Кедр × Искони».
- * Guarantees a zero-collision viewport grid:
- * - Single 52px TopBrandBar (`top-0 h-[52px]`) with anchored Insolation popover
- * - Right 356px Architectural Sheet (`top-[64px] right-4 bottom-4 w-[356px]`)
- * - Bottom 60px Price & Stage Ledger (`left-4 bottom-4 lg:right-[384px]`, 12px clear of right sheet)
+ * Guarantees a zero-collision viewport grid across desktop (1440×900),
+ * tablet (768×1024), and mobile (375×812 / 390×844):
+ * - Seamless `IntroPreloader` architectural drafting curtain taking over from `index.html`
+ * - Desktop 52px / Mobile 2-tier 82px `TopBrandBar` with anchored `AtmosphereDock`
+ * - Tactile `CameraControlPad` with trackpad/touch gesture guide & first-house whisper
+ * - Desktop 356px Right Sheet / Mobile 2-State Collapsible Bottom Sheet (`HouseInspectorPanel`, `CustomBuilderPanel`)
+ * - Desktop 60px `BottomPriceBar` ledger (hidden on < 1024px where the bottom sheet houses live price & stages)
  */
 export function HudRoot() {
   const mode = useSceneStore((s) => s.mode);
@@ -45,10 +50,12 @@ export function HudRoot() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden print:static print:h-auto print:select-text print:overflow-visible">
+      <IntroPreloader />
       <SoundscapeController />
 
       <TopBrandBar />
       <AtmosphereDock />
+      <CameraControlPad />
 
       <AnimatePresence mode="wait">
         {mode === 'STREET_OVERVIEW' && (

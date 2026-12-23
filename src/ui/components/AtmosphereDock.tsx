@@ -70,62 +70,68 @@ export function AtmosphereDock() {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             aria-label="Инсоляция и ориентация участка"
-            className="arch-sheet pointer-events-auto fixed right-4 top-[58px] z-40 w-[calc(100vw-2rem)] max-w-[316px] p-4 lg:right-5"
+            className="arch-sheet scrollbar-architectural pointer-events-auto fixed right-3 top-[88px] z-40 max-h-[calc(100dvh-100px)] w-[calc(100vw-1.5rem)] max-w-[320px] overflow-y-auto p-4 lg:right-5 lg:top-[58px]"
           >
             {/* Responsive Season & Time selectors when viewport is narrower than xl */}
-            <div className="mb-3.5 space-y-2 border-b border-white/[0.08] pb-3.5 xl:hidden">
-              <div
-                role="group"
-                aria-label="Сезон года"
-                className="grid grid-cols-4 gap-1 rounded-md bg-white/[0.04] p-0.5"
-              >
-                {SEASONS.map((s) => {
-                  const active = season === s;
-                  return (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => {
-                        playDraftingTickSound();
-                        setSeason(s);
-                      }}
-                      className={`rounded-[5px] py-1 text-[11.5px] transition-colors ${
-                        active
-                          ? 'bg-white/[0.11] font-medium text-[#EFECE6]'
-                          : 'text-[#8C939B] hover:text-[#EFECE6]'
-                      }`}
-                    >
-                      {SEASON_LABELS_RU[s]}
-                    </button>
-                  );
-                })}
+            <div className="mb-3.5 space-y-2.5 border-b border-white/[0.08] pb-3.5 xl:hidden">
+              <div>
+                <p className="section-label mb-1.5">Сезон года</p>
+                <div
+                  role="group"
+                  aria-label="Сезон года"
+                  className="grid grid-cols-4 gap-1 rounded-md bg-white/[0.04] p-0.5"
+                >
+                  {SEASONS.map((s) => {
+                    const active = season === s;
+                    return (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => {
+                          playDraftingTickSound();
+                          setSeason(s);
+                        }}
+                        className={`rounded-[5px] py-1.5 text-[11.5px] transition-colors ${
+                          active
+                            ? 'bg-white/[0.11] font-medium text-[#EFECE6]'
+                            : 'text-[#8C939B] hover:text-[#EFECE6]'
+                        }`}
+                      >
+                        {SEASON_LABELS_RU[s]}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div
-                role="group"
-                aria-label="Время суток"
-                className="grid grid-cols-3 gap-1 rounded-md bg-white/[0.04] p-0.5 lg:hidden"
-              >
-                {TIMES_OF_DAY.map((t) => {
-                  const active = timeOfDay === t;
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => {
-                        playDraftingTickSound();
-                        setTimeOfDay(t);
-                      }}
-                      className={`rounded-[5px] py-1 text-[11.5px] transition-colors ${
-                        active
-                          ? 'bg-white/[0.11] font-medium text-[#EFECE6]'
-                          : 'text-[#8C939B] hover:text-[#EFECE6]'
-                      }`}
-                    >
-                      {TIME_OF_DAY_LABELS_RU[t]}
-                    </button>
-                  );
-                })}
+              <div className="lg:hidden">
+                <p className="section-label mb-1.5">Время суток</p>
+                <div
+                  role="group"
+                  aria-label="Время суток"
+                  className="grid grid-cols-3 gap-1 rounded-md bg-white/[0.04] p-0.5"
+                >
+                  {TIMES_OF_DAY.map((t) => {
+                    const active = timeOfDay === t;
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => {
+                          playDraftingTickSound();
+                          setTimeOfDay(t);
+                        }}
+                        className={`rounded-[5px] py-1.5 text-[11.5px] transition-colors ${
+                          active
+                            ? 'bg-white/[0.11] font-medium text-[#EFECE6]'
+                            : 'text-[#8C939B] hover:text-[#EFECE6]'
+                        }`}
+                      >
+                        {TIME_OF_DAY_LABELS_RU[t]}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 

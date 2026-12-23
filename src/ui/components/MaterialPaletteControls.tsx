@@ -1,9 +1,13 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type {
   FacadeColorId,
   FloorLevel,
   FoundationTypeId,
   HouseBlueprint,
   HoveredRoomInfo,
+  MilestoneStageIndex,
+  PricingResult,
   RoofColorId,
   RoofMaterialId,
   TrimColorId,
@@ -19,6 +23,7 @@ import {
 } from '@/domain/materials';
 import { formatRub } from '@/domain/pricing';
 import { playDraftingTickSound, playWoodClickSound } from '@/engine/audio';
+import { STAGE_TRACK_STEPS } from '../utils/captureSnapshot';
 import {
   buildColorSwatchStyle,
   buildWallGrainSwatchStyle,
@@ -26,6 +31,19 @@ import {
   formatShrinkageRu,
   formatWallPriceDeltaLabel,
 } from '../utils/formatters';
+
+/**
+ * Concise, complete architectural names calibrated for 356px desktop drawers
+ * and 375px mobile bottom sheets so ZERO wall names are ever truncated with `...`.
+ */
+export const CONCISE_WALL_TITLE_RU: Readonly<Record<WallSystemId, string>> = {
+  profiled_dry_140: 'Профилированный брус 140×190',
+  glued_pine_200: 'Клееный брус Сосна/Ель 200×180',
+  insulated_gutex_200: 'Утеплённый брус 200×180 + GUTEX',
+  glued_pine_240: 'Клееный брус Северная Сосна 240',
+  siberian_cedar_200: 'Сибирский кедр Премиум 200×180',
+  clt_thermo_220: 'Панели CLT-TERMO 220 + GUTEX',
+};
 
 interface WallSystemSelectorProps {
   readonly value: WallSystemId;
@@ -36,6 +54,7 @@ interface WallSystemSelectorProps {
 /**
  * Clean vertical architectural wall specification list divided by 1px hairlines.
  * Selected row uses a 2px brushed-bronze (#C4935F) left indicator bar.
+ * Zero ellipsis truncation — every wall specification reads in full.
  */
 export function WallSystemSelector({ value, onChange }: WallSystemSelectorProps) {
   return (
@@ -47,6 +66,7 @@ export function WallSystemSelector({ value, onChange }: WallSystemSelectorProps)
       {WALL_SYSTEM_LIST.map((wall) => {
         const selected = wall.id === value;
         const deltaLabel = formatWallPriceDeltaLabel(wall.priceMultiplier);
+        const displayTitle = CONCISE_WALL_TITLE_RU[wall.id] ?? wall.labelRu;
 
         return (
           <button
@@ -78,20 +98,31 @@ export function WallSystemSelector({ value, onChange }: WallSystemSelectorProps)
               }`}
             />
 
-            {/* Clean Name + 1-Line Plain Subtitle (Zero Badges) */}
+            {/* Complete Architectural Name + Plain Subtitle (Zero Truncation) */}
             <div className="min-w-0 flex-1">
               <div
-                className={`truncate text-[12.5px] leading-snug ${
+                className={`text-[12.5px] leading-[1.32] ${
                   selected
                     ? 'font-medium text-[#EFECE6]'
                     : 'text-[#EFECE6]/90 group-hover:text-[#EFECE6]'
                 }`}
               >
-                {wall.labelRu}
+                {displayTitle}
               </div>
-              <div className="mt-0.5 truncate text-[11px] text-[#8C939B]">
-                {wall.brandBadgeRu} · R {formatDecimalRu(wall.thermalResistanceR, 1)} · усадка{' '}
-                {formatShrinkageRu(wall.shrinkagePercent)}
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-[#8C939B]">
+                <span className="whitespace-nowrap">{wall.brandBadgeRu}</span>
+                <span aria-hidden="true" className="text-white/25">
+                  ·
+                </span>
+                <span className="whitespace-nowrap">
+                  R {formatDecimalRu(wall.thermalResistanceR, 1)}
+                </span>
+                <span aria-hidden="true" className="text-white/25">
+                  ·
+                </span>
+                <span className="whitespace-nowrap">
+                  усадка {formatShrinkageRu(wall.shrinkagePercent)}
+                </span>
               </div>
             </div>
 
@@ -180,7 +211,7 @@ export function ColorFinishControls({
           <span className="text-[#EFECE6]">
             {activeRoofColor?.labelRu}
             {activeRoofColor?.ralCode && (
-              <span className="metric-mono ml-1.5 text-[11px] text-[#8C939B]">
+              <span className="metric-mono ml-1.5 whitespace-nowrap text-[11px] text-[#8C939B]">
                 {activeRoofColor.ralCode}
               </span>
             )}
@@ -293,7 +324,7 @@ export function ColorFinishControls({
                     playWoodClickSound();
                     onFoundationTypeChange(fnd.id);
                   }}
-                  className={`relative flex w-full items-center justify-between py-2 pl-3 pr-1.5 text-left text-[12px] transition-colors ${
+                  className={`relative flex w-full items-center justify-between gap-3 py-2 pl-3 pr-1.5 text-left text-[12px] transition-colors ${
                     active
                       ? 'bg-white/[0.04] font-medium text-[#EFECE6]'
                       : 'text-[#8C939B] hover:bg-white/[0.025] hover:text-[#EFECE6]'
@@ -305,9 +336,9 @@ export function ColorFinishControls({
                       className="absolute bottom-1.5 left-0 top-1.5 w-[2px] bg-[#C4935F]"
                     />
                   )}
-                  <span className="truncate pr-2">{fnd.labelRu}</span>
+                  <span className="leading-snug">{fnd.labelRu}</span>
                   <span
-                    className={`metric-mono shrink-0 text-[11.5px] ${
+                    className={`metric-mono shrink-0 whitespace-nowrap text-[11.5px] ${
                       active ? 'text-[#EFECE6]' : 'text-[#8C939B]'
                     }`}
                   >
@@ -389,7 +420,9 @@ export function FloorRoomExplication({
                 );
               }}
               className={`relative flex w-full items-baseline justify-between gap-3 px-2 py-1.5 text-left text-[12px] transition-colors ${
-                isHovered ? 'bg-white/[0.06] text-[#EFECE6]' : 'text-[#EFECE6]/85 hover:bg-white/[0.035]'
+                isHovered
+                  ? 'bg-white/[0.06] text-[#EFECE6]'
+                  : 'text-[#EFECE6]/85 hover:bg-white/[0.035]'
               }`}
             >
               {isHovered && (
@@ -400,7 +433,7 @@ export function FloorRoomExplication({
               )}
               <span className="truncate">{room.nameRu}</span>
               <span
-                className={`metric-mono shrink-0 text-[11.5px] ${
+                className={`metric-mono shrink-0 whitespace-nowrap text-[11.5px] ${
                   isHovered ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B]'
                 }`}
               >
@@ -411,5 +444,124 @@ export function FloorRoomExplication({
         })}
       </div>
     </div>
+  );
+}
+
+interface MobileConstructionStagesProps {
+  readonly pricing: PricingResult;
+  readonly activeMilestoneStage: MilestoneStageIndex;
+  readonly onSelectStage: (stage: MilestoneStageIndex) => void;
+}
+
+/**
+ * Integrated Construction Milestones & Expandable BOM Schedule rendered inside
+ * the Expanded Mobile Bottom Sheet (< 1024px) when desktop `BottomPriceBar` is hidden.
+ */
+export function MobileConstructionStages({
+  pricing,
+  activeMilestoneStage,
+  onSelectStage,
+}: MobileConstructionStagesProps) {
+  const [bomOpen, setBomOpen] = useState(false);
+
+  return (
+    <section className="border-t border-white/[0.08] pt-4 lg:hidden">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="section-label">Этапы строительства и оплата</p>
+        <button
+          type="button"
+          onClick={() => {
+            playDraftingTickSound();
+            setBomOpen((prev) => !prev);
+          }}
+          aria-expanded={bomOpen}
+          className="flex items-center gap-1 text-[11.5px] text-[#8C939B] transition-colors hover:text-[#EFECE6]"
+        >
+          <span>Ведомость сметы</span>
+          {bomOpen ? (
+            <ChevronUp strokeWidth={1.5} className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown strokeWidth={1.5} className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
+
+      <div
+        role="group"
+        aria-label="Этапы строительства"
+        className="mt-2.5 grid grid-cols-2 gap-1.5"
+      >
+        {pricing.milestones.map((m) => {
+          const isSelected = m.stageIndex === activeMilestoneStage;
+          const isReached = m.stageIndex <= activeMilestoneStage;
+          const step = STAGE_TRACK_STEPS[m.stageIndex];
+
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => onSelectStage(m.stageIndex)}
+              className={`flex flex-col justify-between rounded-md border px-2.5 py-2 text-left transition-colors ${
+                isSelected
+                  ? 'border-[#C4935F]/55 bg-white/[0.07] text-[#EFECE6]'
+                  : isReached
+                    ? 'border-white/12 bg-white/[0.03] text-[#EFECE6]/85'
+                    : 'border-white/[0.07] bg-white/[0.015] text-[#8C939B]'
+              }`}
+            >
+              <div className="flex items-baseline justify-between gap-1 text-[11.5px]">
+                <span className="font-medium">
+                  <span className="metric-mono mr-1 text-[10.5px] text-[#C4935F]">
+                    {step.roman}
+                  </span>
+                  {step.labelRu}
+                </span>
+                <span className="metric-mono text-[10.5px] text-[#8C939B]">{step.share}</span>
+              </div>
+              <div className="metric-mono mt-1 text-[11px] text-[#8C939B]">
+                {formatRub(m.amountRub)}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {bomOpen && (
+        <div className="mt-3 rounded-md border border-white/[0.08] bg-white/[0.02] p-3 text-[11.5px]">
+          <div className="metric-mono mb-2 flex flex-wrap gap-x-2.5 gap-y-1 border-b border-white/[0.07] pb-2 text-[10.5px] text-[#8C939B]">
+            <span className="whitespace-nowrap">
+              Древесина {formatDecimalRu(pricing.bom.wallVolumeM3, 1)} м³
+            </span>
+            <span>·</span>
+            <span className="whitespace-nowrap">
+              Кровля {formatDecimalRu(pricing.bom.roofAreaM2, 1)} м²
+            </span>
+            <span>·</span>
+            <span className="whitespace-nowrap">
+              Окна {formatDecimalRu(pricing.bom.glazingAreaM2, 1)} м²
+            </span>
+          </div>
+
+          <div className="divide-y divide-white/[0.06]">
+            {pricing.items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-baseline justify-between gap-2.5 py-1.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="text-[#EFECE6]/90">{item.labelRu}</span>
+                  <span className="metric-mono ml-1.5 whitespace-nowrap text-[10.5px] text-[#8C939B]">
+                    {item.quantityLabelRu}
+                  </span>
+                </div>
+                <span className="metric-mono shrink-0 text-[#EFECE6]">
+                  {formatRub(item.amountRub)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

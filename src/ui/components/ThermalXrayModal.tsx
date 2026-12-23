@@ -70,7 +70,7 @@ export function ThermalXrayModal() {
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18 }}
       onClick={() => setThermalXrayOpen(false)}
-      className="no-print pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#0E1115]/78 p-4 backdrop-blur-md sm:p-6"
+      className="no-print pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#0E1115]/78 p-3 backdrop-blur-md sm:p-6"
     >
       <motion.div
         role="dialog"
@@ -81,15 +81,19 @@ export function ThermalXrayModal() {
         exit={{ opacity: 0, y: 8 }}
         transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="arch-sheet scrollbar-architectural max-h-[90vh] w-full max-w-[840px] overflow-y-auto p-5 sm:p-6"
+        className="arch-sheet scrollbar-architectural max-h-[88dvh] w-full max-w-[840px] overflow-y-auto p-4 sm:p-6"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
             <p className="section-label">Теплофизический разрез стены</p>
-            <h2 className="display-title mt-1 text-[28px]">{wallSpec.labelRu}</h2>
-            <p className="mt-1 text-[12px] text-[#8C939B]">
-              {wallSpec.brandBadgeRu} · {blueprint.nameRu} · расчётная толщина {totalMm} мм
+            <h2 className="display-title mt-1 text-[22px] sm:text-[28px]">{wallSpec.labelRu}</h2>
+            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[#8C939B]">
+              <span className="whitespace-nowrap">{wallSpec.brandBadgeRu}</span>
+              <span aria-hidden="true" className="text-white/25">·</span>
+              <span className="whitespace-nowrap">{blueprint.nameRu}</span>
+              <span aria-hidden="true" className="text-white/25">·</span>
+              <span className="whitespace-nowrap">расчётная толщина {totalMm}&nbsp;мм</span>
             </p>
           </div>
 
@@ -142,11 +146,11 @@ export function ThermalXrayModal() {
           })}
         </div>
 
-        {/* Technical Cross-Section Drawing */}
-        <div className="mt-4 overflow-hidden rounded-lg border border-white/[0.08] bg-[#0B0E12]">
+        {/* Technical Cross-Section Drawing (Readable & touch-scrollable on 375px) */}
+        <div className="scrollbar-architectural mt-4 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0B0E12]">
           <svg
             viewBox="0 0 700 308"
-            className="h-auto w-full"
+            className="h-auto min-w-[480px] w-full sm:min-w-0"
             role="img"
             aria-label={`Инженерный разрез: ${wallSpec.labelRu}`}
           >
@@ -485,34 +489,34 @@ export function ThermalXrayModal() {
           </div>
         </div>
 
-        {/* 4-Column Hairline Engineering Metrics */}
-        <dl className="mt-4 grid grid-cols-2 divide-y divide-white/[0.08] border-y border-white/[0.08] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          <div className="py-3 pr-3">
+        {/* 4-Column Hairline Engineering Metrics (Clean 2×2 Grid on Mobile) */}
+        <dl className="mt-4 grid grid-cols-2 border-y border-white/[0.08] sm:grid-cols-4 sm:divide-x sm:divide-white/[0.08]">
+          <div className="border-b border-white/[0.08] py-3 pr-3 sm:border-b-0">
             <dt className="text-[11px] text-[#8C939B]">Сопротивление R</dt>
-            <dd className="metric-mono mt-1 text-[15px] font-medium text-[#EFECE6]">
+            <dd className="metric-mono mt-1 whitespace-nowrap text-[14px] font-medium text-[#EFECE6] sm:text-[15px]">
               {formatDecimalRu(wallSpec.thermalResistanceR, 1)} м²·°C/Вт
             </dd>
           </div>
 
-          <div className="py-3 sm:px-3.5">
+          <div className="border-b border-l border-white/[0.08] py-3 pl-3 sm:border-b-0 sm:border-l-0 sm:px-3.5">
             <dt className="text-[11px] text-[#8C939B]">Расчётная усадка</dt>
-            <dd className="metric-mono mt-1 text-[15px] font-medium text-[#EFECE6]">
+            <dd className="metric-mono mt-1 whitespace-nowrap text-[14px] font-medium text-[#EFECE6] sm:text-[15px]">
               {formatShrinkageRu(wallSpec.shrinkagePercent)}
             </dd>
           </div>
 
           <div className="py-3 pr-3 sm:px-3.5">
             <dt className="text-[11px] text-[#8C939B]">Энергоэффективность</dt>
-            <dd className="metric-mono mt-1 text-[15px] font-medium text-[#EFECE6]">
+            <dd className="metric-mono mt-1 whitespace-nowrap text-[14px] font-medium text-[#EFECE6] sm:text-[15px]">
               {wallSpec.energySavingPercent > 0
                 ? `−${wallSpec.energySavingPercent}% затрат`
                 : 'Базовый контур'}
             </dd>
           </div>
 
-          <div className="py-3 sm:pl-3.5">
+          <div className="border-l border-white/[0.08] py-3 pl-3 sm:border-l-0 sm:pl-3.5">
             <dt className="text-[11px] text-[#8C939B]">Угловое соединение</dt>
-            <dd className="mt-1 text-[12.5px] font-medium text-[#EFECE6]">
+            <dd className="mt-1 text-[12px] font-medium leading-snug text-[#EFECE6] sm:text-[12.5px]">
               {wallSpec.constructionMode === 'clt_panels'
                 ? 'Безусадочный узел CLT'
                 : `Чаша с перерубом ${Math.round(wallSpec.pererubLengthM * 1000)} мм`}

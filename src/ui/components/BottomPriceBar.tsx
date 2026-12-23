@@ -6,48 +6,8 @@ import { estimateHouseCost, formatRub } from '@/domain/pricing';
 import { playDraftingTickSound, playWoodClickSound } from '@/engine/audio';
 import { useSceneStore } from '@/store';
 import { useActiveHouseContext } from '../hooks/useActiveHouseContext';
+import { STAGE_TRACK_STEPS, captureWebglCanvasSnapshot } from '../utils/captureSnapshot';
 import { formatDecimalRu } from '../utils/formatters';
-
-const STAGE_TRACK_STEPS: Readonly<
-  Record<MilestoneStageIndex, { roman: string; labelRu: string; share: string }>
-> = {
-  1: { roman: 'I', labelRu: 'Фундамент', share: '15%' },
-  2: { roman: 'II', labelRu: 'Стены', share: '45%' },
-  3: { roman: 'III', labelRu: 'Контур', share: '25%' },
-  4: { roman: 'IV', labelRu: 'Под ключ', share: '15%' },
-};
-
-function captureWebglCanvasSnapshot(): string | null {
-  if (typeof window !== 'undefined') {
-    try {
-      const hookSnapshot = (
-        window as unknown as { __captureKedrSnapshot?: () => string | null }
-      ).__captureKedrSnapshot?.();
-      if (typeof hookSnapshot === 'string' && hookSnapshot.startsWith('data:image/')) {
-        return hookSnapshot;
-      }
-    } catch {
-      // Fall back to direct canvas capture
-    }
-  }
-
-  if (typeof document === 'undefined') {
-    return null;
-  }
-
-  try {
-    const canvas =
-      document.querySelector<HTMLCanvasElement>('#kedr-webgl-canvas canvas') ??
-      document.querySelector<HTMLCanvasElement>('canvas');
-    if (!canvas || typeof canvas.toDataURL !== 'function') {
-      return null;
-    }
-    const dataUrl = canvas.toDataURL('image/png');
-    return dataUrl.startsWith('data:image/') ? dataUrl : null;
-  } catch {
-    return null;
-  }
-}
 
 export function BottomPriceBar() {
   const { isCustom, blueprint, config } = useActiveHouseContext();
@@ -90,7 +50,9 @@ export function BottomPriceBar() {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 10 }}
       transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-      className="no-print pointer-events-none fixed bottom-4 left-4 right-4 z-20 flex flex-col lg:right-[384px]"
+      className={`no-print pointer-events-none fixed bottom-4 left-4 right-[384px] hidden flex-col lg:flex ${
+        bomOpen ? 'z-30' : 'z-20'
+      }`}
     >
       {/* Expandable Hairline Cost & Physical BOM Schedule */}
       <AnimatePresence>
@@ -107,25 +69,33 @@ export function BottomPriceBar() {
               <div>
                 <p className="section-label">Ведомость объёмов и смета · {blueprint.nameRu}</p>
               </div>
-              <p className="metric-mono text-[11.5px] text-[#8C939B]">
-                Древесина{' '}
-                <span className="text-[#EFECE6]">
-                  {formatDecimalRu(pricing.bom.wallVolumeM3, 1)} м³
+              <p className="metric-mono flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[#8C939B]">
+                <span className="whitespace-nowrap">
+                  Древесина{' '}
+                  <span className="text-[#EFECE6]">
+                    {formatDecimalRu(pricing.bom.wallVolumeM3, 1)} м³
+                  </span>
                 </span>
-                <span className="mx-2 text-white/20">·</span>
-                Кровля{' '}
-                <span className="text-[#EFECE6]">
-                  {formatDecimalRu(pricing.bom.roofAreaM2, 1)} м²
+                <span className="text-white/20">·</span>
+                <span className="whitespace-nowrap">
+                  Кровля{' '}
+                  <span className="text-[#EFECE6]">
+                    {formatDecimalRu(pricing.bom.roofAreaM2, 1)} м²
+                  </span>
                 </span>
-                <span className="mx-2 text-white/20">·</span>
-                Остекление{' '}
-                <span className="text-[#EFECE6]">
-                  {formatDecimalRu(pricing.bom.glazingAreaM2, 1)} м²
+                <span className="text-white/20">·</span>
+                <span className="whitespace-nowrap">
+                  Остекление{' '}
+                  <span className="text-[#EFECE6]">
+                    {formatDecimalRu(pricing.bom.glazingAreaM2, 1)} м²
+                  </span>
                 </span>
-                <span className="mx-2 text-white/20">·</span>
-                Утепление{' '}
-                <span className="text-[#EFECE6]">
-                  {formatDecimalRu(pricing.bom.insulationVolumeM3, 1)} м³
+                <span className="text-white/20">·</span>
+                <span className="whitespace-nowrap">
+                  Утепление{' '}
+                  <span className="text-[#EFECE6]">
+                    {formatDecimalRu(pricing.bom.insulationVolumeM3, 1)} м³
+                  </span>
                 </span>
               </p>
             </div>
@@ -138,7 +108,7 @@ export function BottomPriceBar() {
                 >
                   <div className="min-w-0 flex-1">
                     <span className="text-[#EFECE6]">{item.labelRu}</span>
-                    <span className="metric-mono ml-2.5 text-[11px] text-[#8C939B]">
+                    <span className="metric-mono ml-2.5 whitespace-nowrap text-[11px] text-[#8C939B]">
                       {item.quantityLabelRu}
                     </span>
                   </div>
@@ -158,16 +128,19 @@ export function BottomPriceBar() {
       </AnimatePresence>
 
       {/* Single Sleek 60px Horizontal Architectural Ledger */}
-      <div className="arch-sheet pointer-events-auto flex w-full flex-col justify-between gap-2.5 px-4 py-2.5 lg:h-[60px] lg:flex-row lg:items-center lg:gap-4 lg:py-0">
+      <div className="arch-sheet pointer-events-auto flex h-[60px] w-full items-center justify-between gap-4 px-4">
         {/* Left: Total Price + RUB/m² & Mortgage + Clean Смета Toggle */}
-        <div className="flex shrink-0 items-center justify-between gap-3 lg:justify-start">
+        <div className="flex shrink-0 items-center gap-3">
           <div>
             <div className="metric-mono text-[20px] font-medium leading-none tracking-tight text-[#EFECE6] xl:text-[22px]">
               {formatRub(pricing.activeStageTotalRub)}
             </div>
-            <div className="metric-mono mt-1 text-[11px] leading-none text-[#8C939B]">
-              {formatRub(pricing.pricePerM2Rub)}/м² · от{' '}
-              {formatRub(pricing.monthlyMortgageEstimateRub)}/мес
+            <div className="metric-mono mt-1 flex items-center gap-1.5 text-[11px] leading-none text-[#8C939B]">
+              <span className="whitespace-nowrap">{formatRub(pricing.pricePerM2Rub)}/м²</span>
+              <span>·</span>
+              <span className="whitespace-nowrap">
+                от {formatRub(pricing.monthlyMortgageEstimateRub)}/мес
+              </span>
             </div>
           </div>
 
@@ -193,7 +166,7 @@ export function BottomPriceBar() {
         <div
           role="group"
           aria-label="Этапы строительства и поэтапной оплаты"
-          className="no-scrollbar flex min-w-0 flex-1 items-center justify-start overflow-x-auto lg:justify-center"
+          className="no-scrollbar flex min-w-0 flex-1 items-center justify-center overflow-x-auto"
         >
           <div className="flex items-center">
             {pricing.milestones.map((m, index) => {
@@ -250,7 +223,7 @@ export function BottomPriceBar() {
           <button
             type="button"
             onClick={handleOpenPassport}
-            className="btn-primary-bronze w-full px-3.5 py-2 text-[12px] lg:w-auto"
+            className="btn-primary-bronze whitespace-nowrap px-3.5 py-2 text-[12px]"
           >
             Паспорт проекта (PDF)
           </button>

@@ -50,6 +50,7 @@
 
   * {
     box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
   }
 
   html,
@@ -70,6 +71,7 @@
 
   body {
     overflow: hidden;
+    touch-action: manipulation;
     font-family: var(--font-sans);
     font-feature-settings: "ss01" 1, "cv11" 1;
     background-color: var(--color-canvas);
@@ -229,6 +231,19 @@
 
   .hairline {
     border-color: var(--hairline);
+  }
+
+  /* Архитектурная прорисовка фасада на прелоадере */
+  .kedr-draft-line {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: kedr-boot-draw 1.15s var(--ease-architectural) forwards;
+  }
+}
+
+@keyframes kedr-boot-draw {
+  to {
+    stroke-dashoffset: 0;
   }
 }
 

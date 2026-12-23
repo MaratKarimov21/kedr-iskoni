@@ -124,7 +124,7 @@ export function ArchitecturalPassportModal() {
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
       onClick={() => setPassportModalOpen(false)}
-      className="pointer-events-auto fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#0E1115]/82 p-4 backdrop-blur-md sm:p-6 print:static print:block print:h-auto print:overflow-visible print:bg-white print:p-0"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#0E1115]/82 p-3 backdrop-blur-md sm:p-6 print:static print:block print:h-auto print:overflow-visible print:bg-white print:p-0"
     >
       <motion.article
         role="dialog"
@@ -135,23 +135,36 @@ export function ArchitecturalPassportModal() {
         exit={{ opacity: 0, y: 10 }}
         transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="arch-sheet my-auto w-full max-w-[940px] p-6 sm:p-8 print:max-w-none print:border-0 print:p-0"
+        className="arch-sheet my-auto w-full max-w-[940px] p-4 sm:p-8 print:max-w-none print:border-0 print:p-0"
       >
         {/* Screen Action Bar (Hidden in Print) */}
         <div
           data-print="hide"
-          className="no-print mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4"
+          className="no-print mb-5 flex flex-col gap-3 border-b border-white/[0.08] pb-4 sm:mb-6 sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="flex items-baseline gap-3 text-[12px]">
-            <span className="metric-mono font-medium text-[#EFECE6]">№ {passportCode}</span>
-            <span className="text-[#8C939B]">Формат A4 · готов к печати в PDF</span>
+          <div className="flex items-center justify-between gap-3 text-[12px]">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <span className="metric-mono whitespace-nowrap font-medium text-[#EFECE6]">
+                № {passportCode}
+              </span>
+              <span className="text-[#8C939B]">Формат A4 · готов к печати в PDF</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPassportModalOpen(false)}
+              aria-label="Закрыть паспорт"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/10 text-[#8C939B] transition-colors hover:border-white/25 hover:text-[#EFECE6] sm:hidden"
+            >
+              <X strokeWidth={1.5} className="h-4 w-4" />
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleCopyUrl}
-              className="rounded-md border border-white/12 bg-white/[0.04] px-3 py-2 text-[12px] text-[#EFECE6] transition-colors hover:bg-white/[0.09]"
+              className="flex-1 whitespace-nowrap rounded-md border border-white/12 bg-white/[0.04] px-3 py-2 text-[12px] text-[#EFECE6] transition-colors hover:bg-white/[0.09] sm:flex-initial"
             >
               {copiedLink ? 'Ссылка скопирована' : 'Поделиться ссылкой'}
             </button>
@@ -159,7 +172,7 @@ export function ArchitecturalPassportModal() {
             <button
               type="button"
               onClick={handlePrintPdf}
-              className="btn-primary-bronze px-4 py-2 text-[12px]"
+              className="btn-primary-bronze flex-1 whitespace-nowrap px-3.5 py-2 text-[12px] sm:flex-initial sm:px-4"
             >
               Скачать / Печать PDF
             </button>
@@ -168,7 +181,7 @@ export function ArchitecturalPassportModal() {
               type="button"
               onClick={() => setPassportModalOpen(false)}
               aria-label="Закрыть паспорт"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-white/10 text-[#8C939B] transition-colors hover:border-white/25 hover:text-[#EFECE6]"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/10 text-[#8C939B] transition-colors hover:border-white/25 hover:text-[#EFECE6] sm:flex"
             >
               <X strokeWidth={1.5} className="h-4 w-4" />
             </button>
@@ -176,16 +189,24 @@ export function ArchitecturalPassportModal() {
         </div>
 
         {/* Printable Masthead */}
-        <header className="print-avoid-break flex flex-col justify-between gap-4 border-b border-white/[0.1] pb-5 sm:flex-row sm:items-end print:border-[#D4CFC6]">
+        <header className="print-avoid-break flex flex-col justify-between gap-3 border-b border-white/[0.1] pb-4 sm:flex-row sm:items-end sm:gap-4 sm:pb-5 print:border-[#D4CFC6]">
           <div>
             <p className="section-label">Архитектурный паспорт проекта</p>
-            <h1 className="display-title mt-1.5 text-[32px] sm:text-[36px]">
+            <h1 className="display-title mt-1.5 text-[28px] sm:text-[36px]">
               {blueprint.nameRu}
             </h1>
-            <p className="mt-1 text-[12.5px] text-[#8C939B]">
-              {blueprint.specs.totalAreaM2} м² · {blueprint.specs.dimensionsLabelRu} ·{' '}
-              {blueprint.specs.floors} {blueprint.specs.floors === 1 ? 'этаж' : 'этажа'} ·{' '}
-              {blueprint.specs.bedrooms} спальни · {blueprint.specs.bathrooms} с/у
+            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[#8C939B] sm:text-[12.5px]">
+              <span className="whitespace-nowrap">{blueprint.specs.totalAreaM2}&nbsp;м²</span>
+              <span>·</span>
+              <span className="whitespace-nowrap">{blueprint.specs.dimensionsLabelRu}</span>
+              <span>·</span>
+              <span className="whitespace-nowrap">
+                {blueprint.specs.floors}&nbsp;{blueprint.specs.floors === 1 ? 'этаж' : 'этажа'}
+              </span>
+              <span>·</span>
+              <span className="whitespace-nowrap">{blueprint.specs.bedrooms}&nbsp;спальни</span>
+              <span>·</span>
+              <span className="whitespace-nowrap">{blueprint.specs.bathrooms}&nbsp;с/у</span>
             </p>
           </div>
 
@@ -389,28 +410,28 @@ export function ArchitecturalPassportModal() {
               </div>
             </div>
 
-            <dl className="metric-mono mt-3 grid grid-cols-4 divide-x divide-white/[0.08] border-b border-white/[0.08] pb-3 text-[11.5px] print:divide-[#E4E0D8] print:border-[#D4CFC6]">
+            <dl className="metric-mono mt-3 grid grid-cols-2 gap-y-2.5 border-b border-white/[0.08] pb-3 text-[11.5px] sm:grid-cols-4 sm:gap-y-0 sm:divide-x sm:divide-white/[0.08] print:grid-cols-4 print:divide-x print:divide-[#E4E0D8] print:border-[#D4CFC6]">
               <div className="pr-2">
                 <dt className="font-sans text-[10.5px] text-[#8C939B]">Древесина</dt>
-                <dd className="mt-0.5 font-medium">
+                <dd className="mt-0.5 whitespace-nowrap font-medium">
                   {formatDecimalRu(pricing.bom.wallVolumeM3, 1)} м³
                 </dd>
               </div>
-              <div className="px-2">
+              <div className="border-l border-white/[0.08] pl-3 sm:border-l-0 sm:px-2">
                 <dt className="font-sans text-[10.5px] text-[#8C939B]">Кровля</dt>
-                <dd className="mt-0.5 font-medium">
+                <dd className="mt-0.5 whitespace-nowrap font-medium">
                   {formatDecimalRu(pricing.bom.roofAreaM2, 1)} м²
                 </dd>
               </div>
-              <div className="px-2">
+              <div className="pr-2 sm:px-2">
                 <dt className="font-sans text-[10.5px] text-[#8C939B]">Остекление</dt>
-                <dd className="mt-0.5 font-medium">
+                <dd className="mt-0.5 whitespace-nowrap font-medium">
                   {formatDecimalRu(pricing.bom.glazingAreaM2, 1)} м²
                 </dd>
               </div>
-              <div className="pl-2">
+              <div className="border-l border-white/[0.08] pl-3 sm:border-l-0 sm:pl-2">
                 <dt className="font-sans text-[10.5px] text-[#8C939B]">Утепление</dt>
-                <dd className="mt-0.5 font-medium">
+                <dd className="mt-0.5 whitespace-nowrap font-medium">
                   {formatDecimalRu(pricing.bom.insulationVolumeM3, 1)} м³
                 </dd>
               </div>
