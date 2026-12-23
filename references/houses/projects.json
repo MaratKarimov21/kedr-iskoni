@@ -1,0 +1,1401 @@
+{
+  "source": {
+    "site": "https://iskoni.ru",
+    "catalog_url": "https://iskoni.ru/catalog/doma-iz-brusa/",
+    "scraped_at": "2026-12-23T18:31:40+0300",
+    "method": "HTTP GET + HTML parsing (requests + regex); no CAPTCHA / anti-bot bypass used"
+  },
+  "pricing_mechanics": {
+    "project_page": "Prices are hard-coded static HTML in the .option-value blocks. The 'Рассчитать стоимость строительства' form has material radios (Утепленный клееный брус 200х180, Клееный брус 200х180, Профилированный сухой брус 140х190, Другой материал), storey/roof/foundation selects and an area field, but its only JS handler serializes the form and POSTs it to /post.php as a lead request. No price is recalculated or displayed on variant switch.",
+    "catalog_card": "Catalog cards show either 'от X р./м²' and/or 'Тёплый контур: от N р.' plus a static price description (клееный брус 200x180 мм, утепление GUTEX).",
+    "wall_variants_on_project_page": [
+      "Утепленный клееный брус (200х180) — calculator radio, checked by default",
+      "Клееный брус (200х180) — calculator radio",
+      "Профилированный сухой брус (140х190) — calculator radio",
+      "Другой материал — calculator radio"
+    ],
+    "wall_variants_with_prices": null
+  },
+  "projects": [
+    {
+      "slug": "begoniya",
+      "name": "Бегония",
+      "url": "https://iskoni.ru/catalog/doma-iz-brusa/begoniya/",
+      "page_title": "Проект одноэтажного дома из бруса Бегония под ключ заказать",
+      "h1": "Бегония",
+      "badges": [
+        "ХИТ"
+      ],
+      "style": null,
+      "specs": {
+        "dimensions_raw": "7,790*10,860",
+        "dimensions_m": {
+          "raw": "7,790*10,860",
+          "values": [
+            7.79,
+            10.86
+          ]
+        },
+        "total_area_m2": 76.0,
+        "total_area_raw": "76 м²",
+        "warm_area_m2": null,
+        "floors": 1,
+        "rooms": 2,
+        "bathrooms": 1,
+        "bedrooms": null,
+        "terraces_porches_balconies": null,
+        "other_options": []
+      },
+      "prices": {
+        "warm_contour_price_rub": {
+          "label": "Тёплый контур",
+          "raw": "5 700 000 ₽",
+          "rub": 5700000
+        }
+      },
+      "primary_price": {
+        "label": "Тёплый контур",
+        "raw": "5 700 000 ₽",
+        "rub": 5700000,
+        "per_m2_rub": 75000
+      },
+      "room_breakdown_in_html": null,
+      "room_breakdown_present": false,
+      "room_breakdown_note": "No textual room-by-room explication (экспликация помещений) is present in the page HTML. Room names/areas are shown only on the floor-plan images; see floor_plan_rooms_from_images.",
+      "floor_plan_rooms_from_images": [
+        {
+          "file": "houses/begoniya/plan_01.jpg",
+          "floor": "1 этаж",
+          "plan_dimensions_text": "10 860 x 7 790 мм (на чертеже); в карточке: 7,790*10,860",
+          "rooms": [
+            {
+              "name": "Крыльцо (верхнее)",
+              "area_m2": 6.19
+            },
+            {
+              "name": "Кухня-столовая",
+              "area_m2": 12.16
+            },
+            {
+              "name": "Гостиная",
+              "area_m2": 38.22
+            },
+            {
+              "name": "Спальня (левая)",
+              "area_m2": 12.12
+            },
+            {
+              "name": "Спальня (правая)",
+              "area_m2": 12.12
+            },
+            {
+              "name": "Холл",
+              "area_m2": 5.45
+            },
+            {
+              "name": "Тамбур",
+              "area_m2": 3.28
+            },
+            {
+              "name": "С/у",
+              "area_m2": 3.28
+            },
+            {
+              "name": "Крыльцо (нижнее)",
+              "area_m2": 6.19
+            }
+          ],
+          "note": "На плане у «Гостиной» напечатано 38,22 м², из-за чего сумма помещений без крылец составляет 86,63 м² и не сходится с заявленной общей площадью 76 м². Если это опечатка и гостиная 28,22 м², сумма без крылец = 76,63 м².",
+          "labeled_area_sum_m2": 99.01
+        }
+      ],
+      "description_paragraphs": [
+        "Одноэтажный дом из клееного бруса площадью 76 м² — современный и комфортный вариант для круглогодичного проживания. Проект включает две комнаты и один санузел, а продуманная планировка делает дом удобным и функциональным.",
+        "В основании используется монолитный железобетонный ростверк из бетона М350, обеспечивающий надежность и долговечность всей конструкции. Подкладочный брус 100×200 мм обработан антисептиком для защиты от влаги и биологических воздействий.",
+        "Балки перекрытий выполнены из доски 50×150 мм, а стропильная система — из доски 50×200 мм. Кровля покрыта прочной металлочерепицей, с полной обрешёткой из доски 25 мм, водосточной системой и подшивом карнизов вагонкой.",
+        "Для утепления применяется экологичный материал Эковата толщиной 20 см, дополняемый паро- и гидроизоляционными плёнками. Такое решение обеспечивает отличные теплоизоляционные характеристики и комфорт в доме в любое время года.",
+        "Установлены окна из ПВХ-профиля Rehau 72 мм с качественной фурнитурой, пластиковые подоконники и отливы. Входная дверь — металлическая, обеспечивающая надежность и безопасность.",
+        "Все этапы строительства контролируются специалистом — приемка осуществляется инженером технического надзора, что гарантирует качество выполнения работ.",
+        "Наша компания занимается строительством домов из бруса под ключ уже больше 20 лет. У нас свое производство и опытный штат сотрудников. Доверьте строительство дома из клееного бруса нам. Оставьте заявку на сайте или звоните по телефону 8-495-744-78-99, мы с удовольствием ответим на все вопросы и поможем подобрать подходящий проект дома из бруса."
+      ],
+      "description_text": "Одноэтажный дом из клееного бруса площадью 76 м² — современный и комфортный вариант для круглогодичного проживания. Проект включает две комнаты и один санузел, а продуманная планировка делает дом удобным и функциональным.\n\nВ основании используется монолитный железобетонный ростверк из бетона М350, обеспечивающий надежность и долговечность всей конструкции. Подкладочный брус 100×200 мм обработан антисептиком для защиты от влаги и биологических воздействий.\n\nБалки перекрытий выполнены из доски 50×150 мм, а стропильная система — из доски 50×200 мм. Кровля покрыта прочной металлочерепицей, с полной обрешёткой из доски 25 мм, водосточной системой и подшивом карнизов вагонкой.\n\nДля утепления применяется экологичный материал Эковата толщиной 20 см, дополняемый паро- и гидроизоляционными плёнками. Такое решение обеспечивает отличные теплоизоляционные характеристики и комфорт в доме в любое время года.\n\nУстановлены окна из ПВХ-профиля Rehau 72 мм с качественной фурнитурой, пластиковые подоконники и отливы. Входная дверь — металлическая, обеспечивающая надежность и безопасность.\n\nВсе этапы строительства контролируются специалистом — приемка осуществляется инженером технического надзора, что гарантирует качество выполнения работ.\n\nНаша компания занимается строительством домов из бруса под ключ уже больше 20 лет. У нас свое производство и опытный штат сотрудников. Доверьте строительство дома из клееного бруса нам. Оставьте заявку на сайте или звоните по телефону 8-495-744-78-99, мы с удовольствием ответим на все вопросы и поможем подобрать подходящий проект дома из бруса.",
+      "equipment_complectation": [
+        {
+          "title": "Проект дома",
+          "items": [
+            "Эскизный проект в программе Archicad с визуализацией дома",
+            "Рабочий комплект КД (конструкции деревянные): Планы, виды, фасады, план лаг и балок, развертки стен, таблица брёвен, раскрой материала (разбрусовка)."
+          ]
+        },
+        {
+          "title": "Фундамент",
+          "items": [
+            "Разработка проекта КЖ в программе Archicad.",
+            "Привязка осей на местности.",
+            "Бетон (М350).",
+            "Монолитный ж/б ростверк.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Стеновой комплект",
+          "items": [
+            "Подкладочный брус 100х200мм обработанный антисептиком.",
+            "Балки из доски 50х150мм.",
+            "Строительно-монтажные работы.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Окна",
+          "items": [
+            "ПВХ-профиль Rehau 72 мм и фурнитура.",
+            "Металлическая входная дверь.",
+            "Отливы.",
+            "Пластиковые подоконники.",
+            "Внешние наличники, материалы и работа по монтажу.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Кровля",
+          "items": [
+            "Кровельное покрытие из металлочерепицы.",
+            "Стропильная система из доски 50х200мм.",
+            "Утеплитель «Эковата» толщиной 20см.",
+            "Пленки паро и гидроизоляции.",
+            "Обрешетка из доски 25мм.",
+            "Водосточная система.",
+            "Подшив карнизов вагонкой.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Покраска дома",
+          "items": [
+            "Наружная покраска дома, наличников и карнизов."
+          ]
+        }
+      ],
+      "calculator_form": {
+        "materials": [
+          {
+            "id": "material-one",
+            "value": "Утепленный клееный брус",
+            "label": "Утепленный клееный брус (200х180)",
+            "checked_by_default": true,
+            "image": null
+          },
+          {
+            "id": "material-two",
+            "value": "Клееный брус",
+            "label": "Клееный брус (200х180)",
+            "checked_by_default": false,
+            "image": null
+          },
+          {
+            "id": "material-three",
+            "value": "Профилированный сухой брус",
+            "label": "Профилированный сухой брус (140х190)",
+            "checked_by_default": false,
+            "image": null
+          },
+          {
+            "id": "material-five",
+            "value": "другой материал",
+            "label": "Другой материал",
+            "checked_by_default": false,
+            "image": null
+          }
+        ],
+        "storey_options": [
+          {
+            "value": "одноэтажный",
+            "label": "Одноэтажный",
+            "selected_by_default": false
+          },
+          {
+            "value": "двухэтажный",
+            "label": "Двухэтажный",
+            "selected_by_default": true
+          },
+          {
+            "value": "одноэтажный с мансардой",
+            "label": "Одноэтажный с мансардой",
+            "selected_by_default": false
+          }
+        ],
+        "roof_options": [
+          {
+            "value": "металлочерепица",
+            "label": "Металлочерепица",
+            "selected_by_default": true
+          },
+          {
+            "value": "мягкая кровля",
+            "label": "Мягкая кровля",
+            "selected_by_default": false
+          },
+          {
+            "value": "керамическая черепица",
+            "label": "Керамическая черепица",
+            "selected_by_default": false
+          }
+        ],
+        "foundation_options": [
+          {
+            "value": "ленточный",
+            "label": "Ленточный",
+            "selected_by_default": true
+          },
+          {
+            "value": "свайный",
+            "label": "Свайный",
+            "selected_by_default": false
+          },
+          {
+            "value": "монолитная плита",
+            "label": "Монолитная плита",
+            "selected_by_default": false
+          }
+        ],
+        "notes": "This is a lead-generation quote form, not a live price calculator. All radios/selects only change the POST payload sent to /post.php; none of them update any price on the page."
+      },
+      "assets": [
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_01.jpg",
+          "local_path": "houses/begoniya/exterior_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/039/0393bc2790b4d409a2d1e035af1164ea.jpg",
+          "original_path": "/upload/iblock/039/0393bc2790b4d409a2d1e035af1164ea.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1280,
+          "height": 720,
+          "bytes": 328696,
+          "source_order": 1
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_02.jpg",
+          "local_path": "houses/begoniya/exterior_02.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/6e8/6e8b2807c31dd39fa66286e2ff9e86f8.jpg",
+          "original_path": "/upload/iblock/6e8/6e8b2807c31dd39fa66286e2ff9e86f8.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 664008,
+          "source_order": 2
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_03.jpg",
+          "local_path": "houses/begoniya/exterior_03.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/5f0/5f063309a92886fae23d3da3956d5937.jpg",
+          "original_path": "/upload/iblock/5f0/5f063309a92886fae23d3da3956d5937.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 684479,
+          "source_order": 3
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_04.jpg",
+          "local_path": "houses/begoniya/exterior_04.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/f0b/f0b45ec88fb56d534ff9d7f83f98c7db.jpg",
+          "original_path": "/upload/iblock/f0b/f0b45ec88fb56d534ff9d7f83f98c7db.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 637176,
+          "source_order": 4
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_05.jpg",
+          "local_path": "houses/begoniya/exterior_05.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/eab/eab26400b9de4a973f08189e393571e9.jpg",
+          "original_path": "/upload/iblock/eab/eab26400b9de4a973f08189e393571e9.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 690553,
+          "source_order": 5
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_01.jpg",
+          "local_path": "houses/begoniya/facade_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/d7a/d7afdb6fc144574cf1ed41f298b6be11.jpg",
+          "original_path": "/upload/iblock/d7a/d7afdb6fc144574cf1ed41f298b6be11.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2393,
+          "height": 1193,
+          "bytes": 698539,
+          "source_order": 1
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_02.jpg",
+          "local_path": "houses/begoniya/facade_02.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/627/627046a5f421d596c63d7834a981735f.jpg",
+          "original_path": "/upload/iblock/627/627046a5f421d596c63d7834a981735f.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2373,
+          "height": 1221,
+          "bytes": 646443,
+          "source_order": 2
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_03.jpg",
+          "local_path": "houses/begoniya/facade_03.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/927/927a26643cb963252f1719d40f4a4b02.jpg",
+          "original_path": "/upload/iblock/927/927a26643cb963252f1719d40f4a4b02.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2555,
+          "height": 1353,
+          "bytes": 635422,
+          "source_order": 3
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_04.jpg",
+          "local_path": "houses/begoniya/facade_04.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/dfe/dfe08b9560c25ba5034cb2617c70d5c7.jpg",
+          "original_path": "/upload/iblock/dfe/dfe08b9560c25ba5034cb2617c70d5c7.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2543,
+          "height": 1289,
+          "bytes": 636946,
+          "source_order": 4
+        },
+        {
+          "group": "floor_plan",
+          "local_filename": "plan_01.jpg",
+          "local_path": "houses/begoniya/plan_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/7b7/7b7b74663c5b0711a1b2f89928d34233.jpg",
+          "original_path": "/upload/iblock/7b7/7b7b74663c5b0711a1b2f89928d34233.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1472,
+          "height": 1641,
+          "bytes": 399471,
+          "source_order": 1
+        }
+      ],
+      "images": {
+        "exterior_renders": [
+          "houses/begoniya/exterior_01.jpg",
+          "houses/begoniya/exterior_02.jpg",
+          "houses/begoniya/exterior_03.jpg",
+          "houses/begoniya/exterior_04.jpg",
+          "houses/begoniya/exterior_05.jpg"
+        ],
+        "facade_elevations": [
+          "houses/begoniya/facade_01.jpg",
+          "houses/begoniya/facade_02.jpg",
+          "houses/begoniya/facade_03.jpg",
+          "houses/begoniya/facade_04.jpg"
+        ],
+        "floor_plans": [
+          "houses/begoniya/plan_01.jpg"
+        ]
+      },
+      "source_notes": {
+        "html_cache": "raw/begoniya.html",
+        "gallery_count": 9,
+        "plan_count": 1,
+        "gallery_urls": [
+          "https://iskoni.ru/upload/iblock/039/0393bc2790b4d409a2d1e035af1164ea.jpg",
+          "https://iskoni.ru/upload/iblock/6e8/6e8b2807c31dd39fa66286e2ff9e86f8.jpg",
+          "https://iskoni.ru/upload/iblock/5f0/5f063309a92886fae23d3da3956d5937.jpg",
+          "https://iskoni.ru/upload/iblock/f0b/f0b45ec88fb56d534ff9d7f83f98c7db.jpg",
+          "https://iskoni.ru/upload/iblock/eab/eab26400b9de4a973f08189e393571e9.jpg",
+          "https://iskoni.ru/upload/iblock/d7a/d7afdb6fc144574cf1ed41f298b6be11.jpg",
+          "https://iskoni.ru/upload/iblock/627/627046a5f421d596c63d7834a981735f.jpg",
+          "https://iskoni.ru/upload/iblock/927/927a26643cb963252f1719d40f4a4b02.jpg",
+          "https://iskoni.ru/upload/iblock/dfe/dfe08b9560c25ba5034cb2617c70d5c7.jpg"
+        ],
+        "plan_urls": [
+          "https://iskoni.ru/upload/iblock/7b7/7b7b74663c5b0711a1b2f89928d34233.jpg"
+        ],
+        "json_ld_found": false,
+        "inline_price_switcher_found": false
+      },
+      "catalog_card": {
+        "area_raw": "76 м²",
+        "title": "Бегония",
+        "short_card_text": "Современный проект, удобная планировка, 3 спальни",
+        "per_m2_price_raw": null,
+        "per_m2_price_rub": null,
+        "additional_price_raw": "Тёплый контур: от 5 700 000 р.",
+        "price_description": "Клееный брус 200x180 мм., утепление натуральным древесным задувным утеплителем GUTEX (Германия). Гарантия 10 лет.",
+        "thumbnail_url": "https://iskoni.ru/upload/iblock/80a/80a7fe01bf0cd05ee4b3a0ab250c46c4.jpg"
+      }
+    },
+    {
+      "slug": "akatsiya",
+      "name": "Акация",
+      "url": "https://iskoni.ru/catalog/doma-iz-brusa/akatsiya/",
+      "page_title": "Проект дома из бруса Акация под ключ",
+      "h1": "Акация",
+      "badges": [],
+      "style": null,
+      "specs": {
+        "dimensions_raw": "9,150*12,150",
+        "dimensions_m": {
+          "raw": "9,150*12,150",
+          "values": [
+            9.15,
+            12.15
+          ]
+        },
+        "total_area_m2": 119.0,
+        "total_area_raw": "119 м²",
+        "warm_area_m2": null,
+        "floors": 2,
+        "rooms": 5,
+        "bathrooms": null,
+        "bedrooms": null,
+        "terraces_porches_balconies": null,
+        "other_options": []
+      },
+      "prices": {
+        "warm_contour_price_rub": {
+          "label": "Тёплый контур",
+          "raw": "9 425 000 ₽",
+          "rub": 9425000
+        },
+        "price_with_insulation_rub": {
+          "label": "Цена проекта с утеплением",
+          "raw": "8 325 000 ₽",
+          "rub": 8325000
+        }
+      },
+      "primary_price": {
+        "label": "Тёплый контур",
+        "raw": "9 425 000 ₽",
+        "rub": 9425000,
+        "per_m2_rub": 79202
+      },
+      "room_breakdown_in_html": null,
+      "room_breakdown_present": false,
+      "room_breakdown_note": "No textual room-by-room explication (экспликация помещений) is present in the page HTML. Room names/areas are shown only on the floor-plan images; see floor_plan_rooms_from_images.",
+      "floor_plan_rooms_from_images": [
+        {
+          "file": "houses/akatsiya/plan_01.jpg",
+          "floor": "1 этаж",
+          "plan_dimensions_text": "9,8 м (основной объём) + 2,35 м (терраса); глубина 6,8 м + 2,35 м (терраса)",
+          "rooms": [
+            {
+              "name": "Терраса",
+              "area_m2": 20.6,
+              "outdoor": true
+            },
+            {
+              "name": "Спальня",
+              "area_m2": 13.7
+            },
+            {
+              "name": "С/У",
+              "area_m2": 3.0
+            },
+            {
+              "name": "Кухня",
+              "area_m2": 8.9
+            },
+            {
+              "name": "Гостиная",
+              "area_m2": 21.1
+            },
+            {
+              "name": "Тамбур",
+              "area_m2": 4.3
+            },
+            {
+              "name": "Поджия (так напечатано на плане; вероятно, «Лоджия»)",
+              "area_m2": 4.5,
+              "outdoor": true
+            },
+            {
+              "name": "Крыльцо",
+              "area_m2": 4.5,
+              "outdoor": true
+            }
+          ],
+          "labeled_area_sum_m2": 80.6
+        },
+        {
+          "file": "houses/akatsiya/plan_02.jpg",
+          "floor": "2 этаж",
+          "plan_dimensions_text": "9,8 м; 5,3 м + 1,5 м (зона второго света)",
+          "rooms": [
+            {
+              "name": "Спальня (левая)",
+              "area_m2": 13.7
+            },
+            {
+              "name": "С/У",
+              "area_m2": 5.1
+            },
+            {
+              "name": "Холл",
+              "area_m2": 5.9
+            },
+            {
+              "name": "Спальня (правая)",
+              "area_m2": 13.7
+            },
+            {
+              "name": "Второй свет",
+              "area_m2": null
+            }
+          ],
+          "note": "Сумма всех подписанных площадей на двух планах (включая террасу, «Поджию» и крыльцо) = 119,0 м², что совпадает с заявленной общей площадью 119 м².",
+          "labeled_area_sum_m2": 38.4
+        }
+      ],
+      "description_paragraphs": [
+        "Проект «Акация» представляет собой двухэтажный дом из клееного бруса с общей площадью 119 м². Дом рассчитан на семью, ценящую простор и функциональность, с 5 комнатами, что позволяет организовать отдельные спальни, кабинет и гостиную. Продуманная планировка делает жильё удобным для ежедневного проживания и приём гостей.",
+        "Конструкция дома построена на монолитном железобетонном ростверке из бетона М350, что гарантирует устойчивость и долговечность. Подкладочный брус 100×200 мм обработан антисептиком для защиты от влаги и биологических воздействий.",
+        "Балки перекрытий выполнены из доски 50×150 мм, а стропильная система — из доски 50×200 мм. Кровля покрыта качественной металлочерепицей на обрешётке из доски 25 мм. Дом оснащён водосточной системой и аккуратным подшивом карнизов вагонкой.",
+        "Для теплоизоляции используется экологичная эковата толщиной 20 см, дополненная паро- и гидроизоляционными плёнками, что обеспечивает высокий уровень энергосбережения и комфорт в любое время года.",
+        "Окна выполнены из ПВХ-профиля Rehau 72 мм с надёжной фурнитурой, пластиковые подоконники и внешние отливы. Входная металлическая дверь обеспечивает безопасность. Все строительные работы проходят контроль инженера технического надзора, что гарантирует качество и соответствие проектной документации.",
+        "Наша компания занимается строительством домов из бруса под ключ уже больше 20 лет. У нас свое производство и опытный штат сотрудников. Доверьте строительство дома из клееного бруса нам. Оставьте заявку на сайте или звоните по телефону 8-495-744-78-99, мы с удовольствием ответим на все вопросы и поможем подобрать подходящий проект дома из бруса."
+      ],
+      "description_text": "Проект «Акация» представляет собой двухэтажный дом из клееного бруса с общей площадью 119 м². Дом рассчитан на семью, ценящую простор и функциональность, с 5 комнатами, что позволяет организовать отдельные спальни, кабинет и гостиную. Продуманная планировка делает жильё удобным для ежедневного проживания и приём гостей.\n\nКонструкция дома построена на монолитном железобетонном ростверке из бетона М350, что гарантирует устойчивость и долговечность. Подкладочный брус 100×200 мм обработан антисептиком для защиты от влаги и биологических воздействий.\n\nБалки перекрытий выполнены из доски 50×150 мм, а стропильная система — из доски 50×200 мм. Кровля покрыта качественной металлочерепицей на обрешётке из доски 25 мм. Дом оснащён водосточной системой и аккуратным подшивом карнизов вагонкой.\n\nДля теплоизоляции используется экологичная эковата толщиной 20 см, дополненная паро- и гидроизоляционными плёнками, что обеспечивает высокий уровень энергосбережения и комфорт в любое время года.\n\nОкна выполнены из ПВХ-профиля Rehau 72 мм с надёжной фурнитурой, пластиковые подоконники и внешние отливы. Входная металлическая дверь обеспечивает безопасность. Все строительные работы проходят контроль инженера технического надзора, что гарантирует качество и соответствие проектной документации.\n\nНаша компания занимается строительством домов из бруса под ключ уже больше 20 лет. У нас свое производство и опытный штат сотрудников. Доверьте строительство дома из клееного бруса нам. Оставьте заявку на сайте или звоните по телефону 8-495-744-78-99, мы с удовольствием ответим на все вопросы и поможем подобрать подходящий проект дома из бруса.",
+      "equipment_complectation": [
+        {
+          "title": "Проект дома",
+          "items": [
+            "Эскизный проект в программе Archicad с визуализацией дома",
+            "Рабочий комплект КД (конструкции деревянные): Планы, виды, фасады, план лаг и балок, развертки стен, таблица брёвен, раскрой материала (разбрусовка)."
+          ]
+        },
+        {
+          "title": "Фундамент",
+          "items": [
+            "Разработка проекта КЖ в программе Archicad.",
+            "Привязка осей на местности.",
+            "Бетон (М350).",
+            "Монолитный ж/б ростверк.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Стеновой комплект",
+          "items": [
+            "Подкладочный брус 100х200мм обработанный антисептиком.",
+            "Балки из доски 50х150мм.",
+            "Строительно-монтажные работы.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Окна",
+          "items": [
+            "ПВХ-профиль Rehau 72 мм и фурнитура.",
+            "Металлическая входная дверь.",
+            "Отливы.",
+            "Пластиковые подоконники.",
+            "Внешние наличники, материалы и работа по монтажу.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Кровля",
+          "items": [
+            "Кровельное покрытие из металлочерепицы.",
+            "Стропильная система из доски 50х200мм.",
+            "Утеплитель «Эковата» толщиной 20см.",
+            "Пленки паро и гидроизоляции.",
+            "Обрешетка из доски 25мм.",
+            "Водосточная система.",
+            "Подшив карнизов вагонкой.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Покраска дома",
+          "items": [
+            "Наружная покраска дома, наличников и карнизов."
+          ]
+        }
+      ],
+      "calculator_form": {
+        "materials": [
+          {
+            "id": "material-one",
+            "value": "Утепленный клееный брус",
+            "label": "Утепленный клееный брус (200х180)",
+            "checked_by_default": true,
+            "image": null
+          },
+          {
+            "id": "material-two",
+            "value": "Клееный брус",
+            "label": "Клееный брус (200х180)",
+            "checked_by_default": false,
+            "image": null
+          },
+          {
+            "id": "material-three",
+            "value": "Профилированный сухой брус",
+            "label": "Профилированный сухой брус (140х190)",
+            "checked_by_default": false,
+            "image": null
+          },
+          {
+            "id": "material-five",
+            "value": "другой материал",
+            "label": "Другой материал",
+            "checked_by_default": false,
+            "image": null
+          }
+        ],
+        "storey_options": [
+          {
+            "value": "одноэтажный",
+            "label": "Одноэтажный",
+            "selected_by_default": false
+          },
+          {
+            "value": "двухэтажный",
+            "label": "Двухэтажный",
+            "selected_by_default": true
+          },
+          {
+            "value": "одноэтажный с мансардой",
+            "label": "Одноэтажный с мансардой",
+            "selected_by_default": false
+          }
+        ],
+        "roof_options": [
+          {
+            "value": "металлочерепица",
+            "label": "Металлочерепица",
+            "selected_by_default": true
+          },
+          {
+            "value": "мягкая кровля",
+            "label": "Мягкая кровля",
+            "selected_by_default": false
+          },
+          {
+            "value": "керамическая черепица",
+            "label": "Керамическая черепица",
+            "selected_by_default": false
+          }
+        ],
+        "foundation_options": [
+          {
+            "value": "ленточный",
+            "label": "Ленточный",
+            "selected_by_default": true
+          },
+          {
+            "value": "свайный",
+            "label": "Свайный",
+            "selected_by_default": false
+          },
+          {
+            "value": "монолитная плита",
+            "label": "Монолитная плита",
+            "selected_by_default": false
+          }
+        ],
+        "notes": "This is a lead-generation quote form, not a live price calculator. All radios/selects only change the POST payload sent to /post.php; none of them update any price on the page."
+      },
+      "assets": [
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_01.jpg",
+          "local_path": "houses/akatsiya/exterior_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/6a6/6a63e03008bd05e5b8602df5738a1fa3.jpg",
+          "original_path": "/upload/iblock/6a6/6a63e03008bd05e5b8602df5738a1fa3.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 400,
+          "height": 266,
+          "bytes": 53799,
+          "source_order": 1
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_02.jpg",
+          "local_path": "houses/akatsiya/exterior_02.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/36e/36e5e1afe3ffc2fdf03dcb5d37d38893.jpg",
+          "original_path": "/upload/iblock/36e/36e5e1afe3ffc2fdf03dcb5d37d38893.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 3840,
+          "height": 2160,
+          "bytes": 2635819,
+          "source_order": 2
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_03.jpg",
+          "local_path": "houses/akatsiya/exterior_03.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/fac/fac4941435e9781ea3d6755785ce4784.jpg",
+          "original_path": "/upload/iblock/fac/fac4941435e9781ea3d6755785ce4784.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 641258,
+          "source_order": 3
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_04.jpg",
+          "local_path": "houses/akatsiya/exterior_04.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/8fa/8fa743f843f10635ad3659e866f1ee33.jpg",
+          "original_path": "/upload/iblock/8fa/8fa743f843f10635ad3659e866f1ee33.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 3840,
+          "height": 2160,
+          "bytes": 2357419,
+          "source_order": 4
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_05.jpg",
+          "local_path": "houses/akatsiya/exterior_05.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/ef9/ef9ac8e084c47f339790001a9a5beb03.jpg",
+          "original_path": "/upload/iblock/ef9/ef9ac8e084c47f339790001a9a5beb03.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 840883,
+          "source_order": 5
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_06.jpg",
+          "local_path": "houses/akatsiya/exterior_06.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/b13/b135a908d52a2f0b51162791e3cac662.jpg",
+          "original_path": "/upload/iblock/b13/b135a908d52a2f0b51162791e3cac662.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 794984,
+          "source_order": 6
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_01.jpg",
+          "local_path": "houses/akatsiya/facade_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/aab/aab5abfd55971f2a0758461608ec3c2a.jpg",
+          "original_path": "/upload/iblock/aab/aab5abfd55971f2a0758461608ec3c2a.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2237,
+          "height": 1605,
+          "bytes": 599016,
+          "source_order": 1
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_02.jpg",
+          "local_path": "houses/akatsiya/facade_02.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/24d/24d16c1f38f7c4affde7eb700f81ce68.jpg",
+          "original_path": "/upload/iblock/24d/24d16c1f38f7c4affde7eb700f81ce68.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2257,
+          "height": 1453,
+          "bytes": 574789,
+          "source_order": 2
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_03.jpg",
+          "local_path": "houses/akatsiya/facade_03.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/f48/f4879b491243670558da6204cc330753.jpg",
+          "original_path": "/upload/iblock/f48/f4879b491243670558da6204cc330753.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2217,
+          "height": 1617,
+          "bytes": 616270,
+          "source_order": 3
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_04.jpg",
+          "local_path": "houses/akatsiya/facade_04.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/78c/78ce5dbf047a83e45615bb07b0f109d2.jpg",
+          "original_path": "/upload/iblock/78c/78ce5dbf047a83e45615bb07b0f109d2.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2309,
+          "height": 1405,
+          "bytes": 585027,
+          "source_order": 4
+        },
+        {
+          "group": "floor_plan",
+          "local_filename": "plan_01.jpg",
+          "local_path": "houses/akatsiya/plan_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/fe1/fe1059f8bed059b69ec6a5c866770b5d.jpg",
+          "original_path": "/upload/iblock/fe1/fe1059f8bed059b69ec6a5c866770b5d.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1590,
+          "height": 1302,
+          "bytes": 427264,
+          "source_order": 1
+        },
+        {
+          "group": "floor_plan",
+          "local_filename": "plan_02.jpg",
+          "local_path": "houses/akatsiya/plan_02.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/f55/f55ba5013f15d97112b21f5ef6153cc5.jpg",
+          "original_path": "/upload/iblock/f55/f55ba5013f15d97112b21f5ef6153cc5.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1590,
+          "height": 1302,
+          "bytes": 195178,
+          "source_order": 2
+        }
+      ],
+      "images": {
+        "exterior_renders": [
+          "houses/akatsiya/exterior_01.jpg",
+          "houses/akatsiya/exterior_02.jpg",
+          "houses/akatsiya/exterior_03.jpg",
+          "houses/akatsiya/exterior_04.jpg",
+          "houses/akatsiya/exterior_05.jpg",
+          "houses/akatsiya/exterior_06.jpg"
+        ],
+        "facade_elevations": [
+          "houses/akatsiya/facade_01.jpg",
+          "houses/akatsiya/facade_02.jpg",
+          "houses/akatsiya/facade_03.jpg",
+          "houses/akatsiya/facade_04.jpg"
+        ],
+        "floor_plans": [
+          "houses/akatsiya/plan_01.jpg",
+          "houses/akatsiya/plan_02.jpg"
+        ]
+      },
+      "source_notes": {
+        "html_cache": "raw/akatsiya.html",
+        "gallery_count": 10,
+        "plan_count": 2,
+        "gallery_urls": [
+          "https://iskoni.ru/upload/iblock/6a6/6a63e03008bd05e5b8602df5738a1fa3.jpg",
+          "https://iskoni.ru/upload/iblock/36e/36e5e1afe3ffc2fdf03dcb5d37d38893.jpg",
+          "https://iskoni.ru/upload/iblock/fac/fac4941435e9781ea3d6755785ce4784.jpg",
+          "https://iskoni.ru/upload/iblock/8fa/8fa743f843f10635ad3659e866f1ee33.jpg",
+          "https://iskoni.ru/upload/iblock/ef9/ef9ac8e084c47f339790001a9a5beb03.jpg",
+          "https://iskoni.ru/upload/iblock/b13/b135a908d52a2f0b51162791e3cac662.jpg",
+          "https://iskoni.ru/upload/iblock/aab/aab5abfd55971f2a0758461608ec3c2a.jpg",
+          "https://iskoni.ru/upload/iblock/24d/24d16c1f38f7c4affde7eb700f81ce68.jpg",
+          "https://iskoni.ru/upload/iblock/f48/f4879b491243670558da6204cc330753.jpg",
+          "https://iskoni.ru/upload/iblock/78c/78ce5dbf047a83e45615bb07b0f109d2.jpg"
+        ],
+        "plan_urls": [
+          "https://iskoni.ru/upload/iblock/fe1/fe1059f8bed059b69ec6a5c866770b5d.jpg",
+          "https://iskoni.ru/upload/iblock/f55/f55ba5013f15d97112b21f5ef6153cc5.jpg"
+        ],
+        "json_ld_found": false,
+        "inline_price_switcher_found": false
+      },
+      "catalog_card": {
+        "area_raw": "119 м²",
+        "title": "Акация",
+        "short_card_text": "Современный проект, удобная планировка, 3 спальни",
+        "per_m2_price_raw": "от 79 201 р./м²",
+        "per_m2_price_rub": 79201,
+        "additional_price_raw": "Тёплый контур: от 9 425 000 р.",
+        "price_description": "Клееный брус 200x180 мм., утепление натуральным древесным задувным утеплителем GUTEX (Германия). Гарантия 10 лет.",
+        "thumbnail_url": "https://iskoni.ru/upload/iblock/ee0/ee001f8b7b2fc7098bb59dd45a1438c1.jpg"
+      }
+    },
+    {
+      "slug": "yunko",
+      "name": "Юнко",
+      "url": "https://iskoni.ru/catalog/doma-iz-brusa/yunko/",
+      "page_title": "Проект дома из бруса Юнко под ключ",
+      "h1": "Юнко",
+      "badges": [],
+      "style": null,
+      "specs": {
+        "dimensions_raw": "11,380*12,610",
+        "dimensions_m": {
+          "raw": "11,380*12,610",
+          "values": [
+            11.38,
+            12.61
+          ]
+        },
+        "total_area_m2": 180.0,
+        "total_area_raw": "180 м²",
+        "warm_area_m2": null,
+        "floors": 2,
+        "rooms": 4,
+        "bathrooms": 2,
+        "bedrooms": null,
+        "terraces_porches_balconies": null,
+        "other_options": []
+      },
+      "prices": {
+        "warm_contour_price_rub": {
+          "label": "Тёплый контур",
+          "raw": "11 700 000 ₽",
+          "rub": 11700000
+        }
+      },
+      "primary_price": {
+        "label": "Тёплый контур",
+        "raw": "11 700 000 ₽",
+        "rub": 11700000,
+        "per_m2_rub": 65000
+      },
+      "room_breakdown_in_html": null,
+      "room_breakdown_present": false,
+      "room_breakdown_note": "No textual room-by-room explication (экспликация помещений) is present in the page HTML. Room names/areas are shown only on the floor-plan images; see floor_plan_rooms_from_images.",
+      "floor_plan_rooms_from_images": [
+        {
+          "file": "houses/yunko/plan_01.jpg",
+          "floor": "1 этаж",
+          "plan_dimensions_text": "9,67 м (основной объём) + 2,94 м (терраса); глубина 11,38 м",
+          "rooms": [
+            {
+              "name": "Крыльцо (верхнее)",
+              "area_m2": 4.3,
+              "outdoor": true
+            },
+            {
+              "name": "Парная",
+              "area_m2": 7.5
+            },
+            {
+              "name": "Моечная",
+              "area_m2": 8.4
+            },
+            {
+              "name": "Спальня",
+              "area_m2": 12.0
+            },
+            {
+              "name": "С/У",
+              "area_m2": 6.0
+            },
+            {
+              "name": "Котельная",
+              "area_m2": 6.0
+            },
+            {
+              "name": "Тамбур",
+              "area_m2": 4.1
+            },
+            {
+              "name": "Крыльцо (нижнее)",
+              "area_m2": 3.6,
+              "outdoor": true
+            },
+            {
+              "name": "Холл",
+              "area_m2": 12.7
+            },
+            {
+              "name": "Гостиная",
+              "area_m2": 16.7
+            },
+            {
+              "name": "Кухня-столовая (на плане подписана только площадь)",
+              "area_m2": 17.5
+            },
+            {
+              "name": "Терраса",
+              "area_m2": 13.0,
+              "outdoor": true
+            }
+          ],
+          "labeled_area_sum_m2": 111.8
+        },
+        {
+          "file": "houses/yunko/plan_02.jpg",
+          "floor": "2 этаж",
+          "plan_dimensions_text": "9,67 x 8,66 м",
+          "rooms": [
+            {
+              "name": "Спальня (левая)",
+              "area_m2": 12.0
+            },
+            {
+              "name": "Спальня (правая)",
+              "area_m2": 15.8
+            },
+            {
+              "name": "С/У",
+              "area_m2": 6.0
+            },
+            {
+              "name": "Холл",
+              "area_m2": 7.0
+            },
+            {
+              "name": "Гардероб",
+              "area_m2": 6.0
+            },
+            {
+              "name": "Спальня (нижняя правая)",
+              "area_m2": 21.1
+            }
+          ],
+          "note": "Сумма всех подписанных площадей на двух планах (включая террасу и два крыльца) = 179,7 ≈ 180 м², что совпадает с заявленной общей площадью 180 м².",
+          "labeled_area_sum_m2": 67.9
+        }
+      ],
+      "description_paragraphs": [
+        "Двухэтажный дом из клееного бруса проекта «Юнко» — просторное и современное решение для комфортного проживания большой семьи. Общая площадь дома составляет 180 м², предусмотрено 4 комнаты и 2 санузла, что обеспечивает удобство и функциональность на каждом уровне.",
+        "В основе конструкции используется прочный монолитный железобетонный ростверк из бетона М350, обеспечивающий устойчивость и долговечность дома. Подкладочный брус 100×200 мм обработан антисептиком, что надежно защищает конструкцию от влаги и биологических воздействий.",
+        "Балки перекрытий выполнены из доски 50×150 мм, а стропильная система — из доски 50×200 мм. Кровля покрыта долговечной металлочерепицей, смонтированной на обрешётке из доски 25 мм. Также предусмотрены водосточная система и подшив карнизов вагонкой.",
+        "В качестве утеплителя используется экологичная эковата толщиной 20 см в сочетании с паро- и гидроизоляционными плёнками. Такой комплекс обеспечивает эффективное утепление и комфортный микроклимат в доме в любое время года.",
+        "В здании установлены окна из ПВХ-профиля Rehau 72 мм с качественной фурнитурой, а также пластиковые подоконники и отливы. Металлическая входная дверь обеспечивает надежность и долговечность конструкции. Все этапы строительства проходят обязательный контроль — приемка осуществляется инженером технического надзора."
+      ],
+      "description_text": "Двухэтажный дом из клееного бруса проекта «Юнко» — просторное и современное решение для комфортного проживания большой семьи. Общая площадь дома составляет 180 м², предусмотрено 4 комнаты и 2 санузла, что обеспечивает удобство и функциональность на каждом уровне.\n\nВ основе конструкции используется прочный монолитный железобетонный ростверк из бетона М350, обеспечивающий устойчивость и долговечность дома. Подкладочный брус 100×200 мм обработан антисептиком, что надежно защищает конструкцию от влаги и биологических воздействий.\n\nБалки перекрытий выполнены из доски 50×150 мм, а стропильная система — из доски 50×200 мм. Кровля покрыта долговечной металлочерепицей, смонтированной на обрешётке из доски 25 мм. Также предусмотрены водосточная система и подшив карнизов вагонкой.\n\nВ качестве утеплителя используется экологичная эковата толщиной 20 см в сочетании с паро- и гидроизоляционными плёнками. Такой комплекс обеспечивает эффективное утепление и комфортный микроклимат в доме в любое время года.\n\nВ здании установлены окна из ПВХ-профиля Rehau 72 мм с качественной фурнитурой, а также пластиковые подоконники и отливы. Металлическая входная дверь обеспечивает надежность и долговечность конструкции. Все этапы строительства проходят обязательный контроль — приемка осуществляется инженером технического надзора.",
+      "equipment_complectation": [
+        {
+          "title": "Проект дома",
+          "items": [
+            "Эскизный проект в программе Archicad с визуализацией дома",
+            "Рабочий комплект КД (конструкции деревянные): Планы, виды, фасады, план лаг и балок, развертки стен, таблица брёвен, раскрой материала (разбрусовка)."
+          ]
+        },
+        {
+          "title": "Фундамент",
+          "items": [
+            "Разработка проекта КЖ в программе Archicad.",
+            "Привязка осей на местности.",
+            "Бетон (М350).",
+            "Монолитный ж/б ростверк.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Стеновой комплект",
+          "items": [
+            "Подкладочный брус 100х200мм обработанный антисептиком.",
+            "Балки из доски 50х150мм.",
+            "Строительно-монтажные работы.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Окна",
+          "items": [
+            "ПВХ-профиль Rehau 72 мм и фурнитура.",
+            "Металлическая входная дверь.",
+            "Отливы.",
+            "Пластиковые подоконники.",
+            "Внешние наличники, материалы и работа по монтажу.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Кровля",
+          "items": [
+            "Кровельное покрытие из металлочерепицы.",
+            "Стропильная система из доски 50х200мм.",
+            "Утеплитель «Эковата» толщиной 20см.",
+            "Пленки паро и гидроизоляции.",
+            "Обрешетка из доски 25мм.",
+            "Водосточная система.",
+            "Подшив карнизов вагонкой.",
+            "Приемка инженером технического надзора."
+          ]
+        },
+        {
+          "title": "Покраска дома",
+          "items": [
+            "Наружная покраска дома, наличников и карнизов."
+          ]
+        }
+      ],
+      "calculator_form": {
+        "materials": [
+          {
+            "id": "material-one",
+            "value": "Утепленный клееный брус",
+            "label": "Утепленный клееный брус (200х180)",
+            "checked_by_default": true,
+            "image": null
+          },
+          {
+            "id": "material-two",
+            "value": "Клееный брус",
+            "label": "Клееный брус (200х180)",
+            "checked_by_default": false,
+            "image": null
+          },
+          {
+            "id": "material-three",
+            "value": "Профилированный сухой брус",
+            "label": "Профилированный сухой брус (140х190)",
+            "checked_by_default": false,
+            "image": null
+          },
+          {
+            "id": "material-five",
+            "value": "другой материал",
+            "label": "Другой материал",
+            "checked_by_default": false,
+            "image": null
+          }
+        ],
+        "storey_options": [
+          {
+            "value": "одноэтажный",
+            "label": "Одноэтажный",
+            "selected_by_default": false
+          },
+          {
+            "value": "двухэтажный",
+            "label": "Двухэтажный",
+            "selected_by_default": true
+          },
+          {
+            "value": "одноэтажный с мансардой",
+            "label": "Одноэтажный с мансардой",
+            "selected_by_default": false
+          }
+        ],
+        "roof_options": [
+          {
+            "value": "металлочерепица",
+            "label": "Металлочерепица",
+            "selected_by_default": true
+          },
+          {
+            "value": "мягкая кровля",
+            "label": "Мягкая кровля",
+            "selected_by_default": false
+          },
+          {
+            "value": "керамическая черепица",
+            "label": "Керамическая черепица",
+            "selected_by_default": false
+          }
+        ],
+        "foundation_options": [
+          {
+            "value": "ленточный",
+            "label": "Ленточный",
+            "selected_by_default": true
+          },
+          {
+            "value": "свайный",
+            "label": "Свайный",
+            "selected_by_default": false
+          },
+          {
+            "value": "монолитная плита",
+            "label": "Монолитная плита",
+            "selected_by_default": false
+          }
+        ],
+        "notes": "This is a lead-generation quote form, not a live price calculator. All radios/selects only change the POST payload sent to /post.php; none of them update any price on the page."
+      },
+      "assets": [
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_01.jpg",
+          "local_path": "houses/yunko/exterior_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/e9f/e9f08f85b0971b9d642faaf2865accc3.jpg",
+          "original_path": "/upload/iblock/e9f/e9f08f85b0971b9d642faaf2865accc3.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 395,
+          "height": 300,
+          "bytes": 64560,
+          "source_order": 1
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_02.jpg",
+          "local_path": "houses/yunko/exterior_02.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/a2f/a2fc836698f84489e097ba426233c646.jpg",
+          "original_path": "/upload/iblock/a2f/a2fc836698f84489e097ba426233c646.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 561292,
+          "source_order": 2
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_03.jpg",
+          "local_path": "houses/yunko/exterior_03.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/931/931cac14e67ffbb10443c5e15e76f19c.jpg",
+          "original_path": "/upload/iblock/931/931cac14e67ffbb10443c5e15e76f19c.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 608350,
+          "source_order": 3
+        },
+        {
+          "group": "exterior_render",
+          "local_filename": "exterior_04.jpg",
+          "local_path": "houses/yunko/exterior_04.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/944/9442cd9d9315f0e72eb9b4443361db86.jpg",
+          "original_path": "/upload/iblock/944/9442cd9d9315f0e72eb9b4443361db86.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1920,
+          "height": 1080,
+          "bytes": 565775,
+          "source_order": 4
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_01.jpg",
+          "local_path": "houses/yunko/facade_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/d2c/d2c07262020fc2b5b2afb0a12bee30ba.jpg",
+          "original_path": "/upload/iblock/d2c/d2c07262020fc2b5b2afb0a12bee30ba.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2162,
+          "height": 1426,
+          "bytes": 467738,
+          "source_order": 1
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_02.jpg",
+          "local_path": "houses/yunko/facade_02.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/0ec/0ec076e44b7a635c78e3eef693bcba41.jpg",
+          "original_path": "/upload/iblock/0ec/0ec076e44b7a635c78e3eef693bcba41.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2337,
+          "height": 1333,
+          "bytes": 446538,
+          "source_order": 2
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_03.jpg",
+          "local_path": "houses/yunko/facade_03.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/38e/38e5a51ac0cd75384ac19bc21de9b377.jpg",
+          "original_path": "/upload/iblock/38e/38e5a51ac0cd75384ac19bc21de9b377.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2489,
+          "height": 1469,
+          "bytes": 564532,
+          "source_order": 3
+        },
+        {
+          "group": "facade_elevation",
+          "local_filename": "facade_04.jpg",
+          "local_path": "houses/yunko/facade_04.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/f22/f22ac4667d03e2f65c6f769d45ed1b9d.jpg",
+          "original_path": "/upload/iblock/f22/f22ac4667d03e2f65c6f769d45ed1b9d.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 2195,
+          "height": 1463,
+          "bytes": 462897,
+          "source_order": 4
+        },
+        {
+          "group": "floor_plan",
+          "local_filename": "plan_01.jpg",
+          "local_path": "houses/yunko/plan_01.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/8fa/8fa60cc1ad3baa514ef7f221176e8002.jpg",
+          "original_path": "/upload/iblock/8fa/8fa60cc1ad3baa514ef7f221176e8002.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1684,
+          "height": 1945,
+          "bytes": 582386,
+          "source_order": 1
+        },
+        {
+          "group": "floor_plan",
+          "local_filename": "plan_02.jpg",
+          "local_path": "houses/yunko/plan_02.jpg",
+          "original_url": "https://iskoni.ru/upload/iblock/a54/a5424db80114e5dfca76cd8928bfb623.jpg",
+          "original_path": "/upload/iblock/a54/a5424db80114e5dfca76cd8928bfb623.jpg",
+          "alt": "",
+          "caption": null,
+          "width": 1768,
+          "height": 1684,
+          "bytes": 558380,
+          "source_order": 2
+        }
+      ],
+      "images": {
+        "exterior_renders": [
+          "houses/yunko/exterior_01.jpg",
+          "houses/yunko/exterior_02.jpg",
+          "houses/yunko/exterior_03.jpg",
+          "houses/yunko/exterior_04.jpg"
+        ],
+        "facade_elevations": [
+          "houses/yunko/facade_01.jpg",
+          "houses/yunko/facade_02.jpg",
+          "houses/yunko/facade_03.jpg",
+          "houses/yunko/facade_04.jpg"
+        ],
+        "floor_plans": [
+          "houses/yunko/plan_01.jpg",
+          "houses/yunko/plan_02.jpg"
+        ]
+      },
+      "source_notes": {
+        "html_cache": "raw/yunko.html",
+        "gallery_count": 8,
+        "plan_count": 2,
+        "gallery_urls": [
+          "https://iskoni.ru/upload/iblock/e9f/e9f08f85b0971b9d642faaf2865accc3.jpg",
+          "https://iskoni.ru/upload/iblock/a2f/a2fc836698f84489e097ba426233c646.jpg",
+          "https://iskoni.ru/upload/iblock/931/931cac14e67ffbb10443c5e15e76f19c.jpg",
+          "https://iskoni.ru/upload/iblock/944/9442cd9d9315f0e72eb9b4443361db86.jpg",
+          "https://iskoni.ru/upload/iblock/d2c/d2c07262020fc2b5b2afb0a12bee30ba.jpg",
+          "https://iskoni.ru/upload/iblock/0ec/0ec076e44b7a635c78e3eef693bcba41.jpg",
+          "https://iskoni.ru/upload/iblock/38e/38e5a51ac0cd75384ac19bc21de9b377.jpg",
+          "https://iskoni.ru/upload/iblock/f22/f22ac4667d03e2f65c6f769d45ed1b9d.jpg"
+        ],
+        "plan_urls": [
+          "https://iskoni.ru/upload/iblock/8fa/8fa60cc1ad3baa514ef7f221176e8002.jpg",
+          "https://iskoni.ru/upload/iblock/a54/a5424db80114e5dfca76cd8928bfb623.jpg"
+        ],
+        "json_ld_found": false,
+        "inline_price_switcher_found": false
+      },
+      "catalog_card": {
+        "area_raw": "180 м²",
+        "title": "Юнко",
+        "short_card_text": "Современный проект, удобная планировка, 3 спальни",
+        "per_m2_price_raw": "от 65 000 р./м²",
+        "per_m2_price_rub": 65000,
+        "additional_price_raw": "Тёплый контур: от 11 700 000 р.",
+        "price_description": "Клееный брус 200x180 мм., утепление натуральным древесным задувным утеплителем GUTEX (Германия). Гарантия 10 лет.",
+        "thumbnail_url": "https://iskoni.ru/upload/iblock/596/59691338ed759f197721b5b330442479.jpg"
+      }
+    }
+  ]
+}

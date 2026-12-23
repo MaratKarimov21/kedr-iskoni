@@ -1,0 +1,16 @@
+# Dependencies & Build
+node_modules/
+dist/
+.vite/
+
+# Cached raw HTML dumps (processed assets & JSON stay tracked in references/houses/)
+references/raw/
+
+# Test & Playwright artifacts
+test-results/
+playwright-report/
+coverage/
+
+# OS & Editor
+.DS_Store
+*.local
