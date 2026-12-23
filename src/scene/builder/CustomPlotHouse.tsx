@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { CompiledHouseAssembly, HouseVisualConfig } from '../../contracts';
 import { generateCustomBlueprint } from '../../domain/custom-generator';
 import { playDraftingTickSound, playWoodClickSound } from '../../engine/audio';
+import { GlobalSeasonalUniforms } from '../../engine/materials';
 import { MAX_ASSEMBLY_PROGRESS, useSceneStore } from '../../store';
 import { STREET_PLOTS } from '../environment';
 import { FloorplanOverlay, ParametricHouse } from '../houses';
@@ -13,12 +14,47 @@ import type { HouseCutawayMode } from '../houses';
 
 // Full 0.0 -> 7.0 construction sweep in ~2.6 seconds with cushioned final landing
 const ASSEMBLY_CRUISE_SPEED = 2.78;
+// Throttle React/Zustand HUD sync to ~7Hz (140ms) while GPU assembly animates at locked 60 FPS
+const STORE_SYNC_INTERVAL_S = 0.14;
+
+const PLOT4_AO_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+}
+`;
+
+const PLOT4_AO_FRAGMENT = /* glsl */ `
+uniform float uAoOpacity;
+uniform float uSnowAmount;
+varying vec2 vUv;
+
+void main() {
+  vec2 p = abs( vUv - 0.5 ) * 2.0;
+  float feather = 0.34;
+  vec2 q = max( p - vec2( 1.0 - feather ), 0.0 );
+  float d = length( q ) / feather;
+  if ( d >= 1.0 ) discard;
+
+  float ao = pow( 1.0 - smoothstep( 0.0, 1.0, d ), 1.65 );
+  float alpha = ao * uAoOpacity;
+  if ( alpha < 0.004 ) discard;
+
+  vec3 summerAo = vec3( 0.04, 0.06, 0.04 );
+  vec3 winterAo = vec3( 0.04, 0.07, 0.12 );
+  vec3 col = mix( summerAo, winterAo, clamp( uSnowAmount, 0.0, 1.0 ) );
+  gl_FragColor = vec4( col, alpha );
+}
+`;
 
 /**
  * Plot #4 («Участок №4 · Ваш будущий дом» at `[0, 0, 16.0]`, `rotationY = Math.PI`):
  * - Memoizes `generateCustomBlueprint(customParams)` and live visual configuration;
- * - Drives `assemblyProgress` smoothly toward `assemblyPlaybackTarget` (~2.6s full 0->7 build)
+ * - Animates GPU `assemblyUniform` smoothly at locked 60 FPS via a local `progressRef`,
+ *   syncing Zustand HUD state at ~140ms cadence (eliminating 60Hz React re-render storms)
  *   with tactile Siberian cedar clicks (`playWoodClickSound()`) across stages `1..6`;
+ * - Projects a feathered Contact-AO shadow apron under the rising house foundation;
  * - Remains visible on Plot #4 even from `STREET_OVERVIEW` once built (and displays an
  *   architectural ghost foundation wireframe prior to first build);
  * - Clicking in `STREET_OVERVIEW` invokes `enterCustomBuilder()`;
@@ -31,7 +67,8 @@ export function CustomPlotHouse() {
   const customParams = useSceneStore((s) => s.customParams);
   const activeFloorView = useSceneStore((s) => s.activeFloorView);
   const compareWallSystem = useSceneStore((s) => s.compareWallSystem);
-  const assemblyProgress = useSceneStore((s) => s.assemblyProgress);
+  // Coarse boolean selector so CustomPlotHouse itself never re-renders during assembly ticks
+  const isUnbuiltGhost = useSceneStore((s) => s.assemblyProgress < 0.05);
   const enterCustomBuilder = useSceneStore((s) => s.enterCustomBuilder);
   const setHoveredHouseId = useSceneStore((s) => s.setHoveredHouseId);
 
@@ -73,16 +110,27 @@ export function CustomPlotHouse() {
   const isFloorplanActive =
     mode === 'CUSTOM_PLOT_FLOORPLAN_F1' || mode === 'CUSTOM_PLOT_FLOORPLAN_F2';
 
-  const externalAssemblyRef = useRef<number>(useSceneStore.getState().assemblyProgress);
+  const initialStoreProgress = useSceneStore.getState().assemblyProgress;
+  const progressRef = useRef<number>(initialStoreProgress);
+  const lastSyncedStoreProgressRef = useRef<number>(initialStoreProgress);
+  const syncElapsedRef = useRef<number>(0);
+  const wasAssemblingRef = useRef<boolean>(useSceneStore.getState().isAssembling);
+  const externalAssemblyRef = useRef<number>(initialStoreProgress);
   const compiledRef = useRef<CompiledHouseAssembly | null>(null);
-  const houseWrapperRef = useRef<THREE.Group>(null);
+  const aoMeshRef = useRef<THREE.Mesh>(null);
+
+  const aoUniforms = useMemo(
+    () => ({
+      uAoOpacity: { value: 0 },
+      uSnowAmount: GlobalSeasonalUniforms.uSnowAmount,
+    }),
+    [],
+  );
 
   const handleCompiledChange = useCallback((compiled: CompiledHouseAssembly | null) => {
     compiledRef.current = compiled;
     if (compiled) {
-      const val = externalAssemblyRef.current;
-      compiled.assemblyUniform.value = val;
-      compiled.interiorLights.visible = val >= 3.2;
+      compiled.assemblyUniform.value = externalAssemblyRef.current;
     }
   }, []);
 
@@ -90,8 +138,19 @@ export function CustomPlotHouse() {
     const dt = Math.min(Math.max(delta, 0), 0.1);
     const state = useSceneStore.getState();
 
-    let current = state.assemblyProgress;
+    // Detect external store actions (replayAssembly, snapToCatalogProject, milestone scrub, URL hydrate)
+    if (
+      Math.abs(state.assemblyProgress - lastSyncedStoreProgressRef.current) > 0.0005 ||
+      (state.isAssembling && !wasAssemblingRef.current)
+    ) {
+      progressRef.current = state.assemblyProgress;
+      lastSyncedStoreProgressRef.current = state.assemblyProgress;
+      syncElapsedRef.current = 0;
+    }
+    wasAssemblingRef.current = state.isAssembling;
+
     const target = state.assemblyPlaybackTarget;
+    let current = progressRef.current;
 
     if (state.isAssembling) {
       const diff = target - current;
@@ -99,6 +158,9 @@ export function CustomPlotHouse() {
 
       if (absDiff <= 0.008) {
         current = target;
+        progressRef.current = target;
+        lastSyncedStoreProgressRef.current = target;
+        syncElapsedRef.current = 0;
         state.setAssemblyProgress(target, false);
       } else {
         const easeFactor = absDiff < 0.45 ? 0.25 + 0.75 * (absDiff / 0.45) : 1.0;
@@ -117,9 +179,17 @@ export function CustomPlotHouse() {
           }
         }
 
+        const crossedGhostThreshold = (current < 0.05 && next >= 0.05) || (current >= 0.05 && next < 0.05);
         current = next;
+        progressRef.current = next;
+        syncElapsedRef.current += dt;
+
         const stillRunning = Math.abs(next - target) > 0.008;
-        state.setAssemblyProgress(next, stillRunning);
+        if (!stillRunning || crossedGhostThreshold || syncElapsedRef.current >= STORE_SYNC_INTERVAL_S) {
+          lastSyncedStoreProgressRef.current = next;
+          syncElapsedRef.current = 0;
+          state.setAssemblyProgress(next, stillRunning);
+        }
       }
     }
 
@@ -131,12 +201,13 @@ export function CustomPlotHouse() {
 
     if (compiledRef.current) {
       compiledRef.current.assemblyUniform.value = effectiveUniformValue;
-      // Activate warm 2700K room lights once walls enclose the house (stage >= 3.2)
-      compiledRef.current.interiorLights.visible = effectiveUniformValue >= 3.2;
     }
 
-    if (houseWrapperRef.current) {
-      houseWrapperRef.current.visible = effectiveUniformValue > 0.015;
+    // Fade Plot #4 feathered Contact-AO shadow apron in cleanly as foundation & walls materialize
+    const aoTarget = THREE.MathUtils.clamp(effectiveUniformValue / 2.2, 0, 1) * 0.56;
+    aoUniforms.uAoOpacity.value = aoTarget;
+    if (aoMeshRef.current) {
+      aoMeshRef.current.visible = aoTarget > 0.01;
     }
   });
 
@@ -145,8 +216,8 @@ export function CustomPlotHouse() {
     const ring = blueprint.foundation.mainFootprint;
     if (ring.length < 3) return null;
     const h = blueprint.foundation.heightAboveGround;
-    const basePts: Array<readonly [number, number, number]> = ring.map(([x, z]) => [x, 0.05, z]);
-    basePts.push([ring[0]![0], 0.05, ring[0]![1]]);
+    const basePts: Array<readonly [number, number, number]> = ring.map(([x, z]) => [x, 0.06, z]);
+    basePts.push([ring[0]![0], 0.06, ring[0]![1]]);
 
     const topPts: Array<readonly [number, number, number]> = ring.map(([x, z]) => [x, h, z]);
     topPts.push([ring[0]![0], h, ring[0]![1]]);
@@ -154,7 +225,7 @@ export function CustomPlotHouse() {
     const verticals = ring.map(
       ([x, z]) =>
         [
-          [x, 0.05, z],
+          [x, 0.06, z],
           [x, h, z],
         ] as const,
     );
@@ -162,7 +233,7 @@ export function CustomPlotHouse() {
     return { basePts, topPts, verticals };
   }, [blueprint.foundation.mainFootprint, blueprint.foundation.heightAboveGround]);
 
-  const showGhostFoundation = assemblyProgress < 0.05 && !isFloorplanActive;
+  const showGhostFoundation = isUnbuiltGhost && !isFloorplanActive;
 
   const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
     if (useSceneStore.getState().mode !== 'STREET_OVERVIEW') return;
@@ -206,6 +277,29 @@ export function CustomPlotHouse() {
       onPointerOut={handlePointerOut}
       onClick={handleClick}
     >
+      {/* Dynamic soft feathered Contact-AO shadow apron grounding Plot #4 as it builds */}
+      <mesh
+        ref={aoMeshRef}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0.008, 0]}
+        renderOrder={1}
+        visible={false}
+      >
+        <planeGeometry
+          args={[blueprint.specs.overallWidthM + 2.8, blueprint.specs.overallDepthM + 2.8]}
+        />
+        <shaderMaterial
+          vertexShader={PLOT4_AO_VERTEX}
+          fragmentShader={PLOT4_AO_FRAGMENT}
+          uniforms={aoUniforms}
+          transparent
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-1}
+          polygonOffsetUnits={-1}
+        />
+      </mesh>
+
       {/* Subtle architectural ghost plinth before first assembly */}
       {showGhostFoundation && ghostFoundationLoop && (
         <group name="plot-4-ghost-foundation">
@@ -245,7 +339,9 @@ export function CustomPlotHouse() {
         </group>
       )}
 
-      <group ref={houseWrapperRef} visible={assemblyProgress > 0.015 || isFloorplanActive}>
+      {/* Keep mounted & visible so constant NUM_POINT_LIGHTS=2 never stalls GPU on Plot #4 assembly start;
+          patchAssemblyMaterial cleanly collapses unbuilt vertices when assemblyUniform <= 0.001 */}
+      <group>
         <ParametricHouse
           blueprint={blueprint}
           config={config}

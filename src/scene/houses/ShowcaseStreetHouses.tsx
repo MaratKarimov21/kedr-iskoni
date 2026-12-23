@@ -170,9 +170,9 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
     >
       {/* Generous invisible plot hit pad in STREET_OVERVIEW for flicker-free hover */}
       {isInteractiveInOverview && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.044, 0]}>
           <planeGeometry args={[blueprint.specs.overallWidthM + 3.6, blueprint.specs.overallDepthM + 3.6]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false} />
         </mesh>
       )}
 
@@ -180,7 +180,7 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
       <mesh
         ref={haloMeshRef}
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, 0.036, 0]}
+        position={[0, 0.042, 0]}
         renderOrder={7}
         visible={false}
       >
@@ -191,6 +191,9 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
           uniforms={haloUniforms}
           transparent
           depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-5}
+          polygonOffsetUnits={-5}
           blending={THREE.AdditiveBlending}
         />
       </mesh>
@@ -200,9 +203,9 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
         <group name="hover-corner-brackets">
           <Line
             points={[
-              [-bracketW, 0.055, -bracketD + tickLen],
-              [-bracketW, 0.055, -bracketD],
-              [-bracketW + tickLen, 0.055, -bracketD],
+              [-bracketW, 0.064, -bracketD + tickLen],
+              [-bracketW, 0.064, -bracketD],
+              [-bracketW + tickLen, 0.064, -bracketD],
             ]}
             color="#EDA958"
             lineWidth={2.2}
@@ -211,9 +214,9 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
           />
           <Line
             points={[
-              [bracketW - tickLen, 0.055, -bracketD],
-              [bracketW, 0.055, -bracketD],
-              [bracketW, 0.055, -bracketD + tickLen],
+              [bracketW - tickLen, 0.064, -bracketD],
+              [bracketW, 0.064, -bracketD],
+              [bracketW, 0.064, -bracketD + tickLen],
             ]}
             color="#EDA958"
             lineWidth={2.2}
@@ -222,9 +225,9 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
           />
           <Line
             points={[
-              [bracketW, 0.055, bracketD - tickLen],
-              [bracketW, 0.055, bracketD],
-              [bracketW - tickLen, 0.055, bracketD],
+              [bracketW, 0.064, bracketD - tickLen],
+              [bracketW, 0.064, bracketD],
+              [bracketW - tickLen, 0.064, bracketD],
             ]}
             color="#EDA958"
             lineWidth={2.2}
@@ -233,9 +236,9 @@ function ShowcasePlotItem({ houseId, plot }: ShowcasePlotItemProps) {
           />
           <Line
             points={[
-              [-bracketW + tickLen, 0.055, bracketD],
-              [-bracketW, 0.055, bracketD],
-              [-bracketW, 0.055, bracketD - tickLen],
+              [-bracketW + tickLen, 0.064, bracketD],
+              [-bracketW, 0.064, bracketD],
+              [-bracketW, 0.064, bracketD - tickLen],
             ]}
             color="#EDA958"
             lineWidth={2.2}

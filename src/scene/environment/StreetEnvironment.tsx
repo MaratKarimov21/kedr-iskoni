@@ -7,9 +7,11 @@ import {
   getCobblestoneStreetTextures,
   getFloorSurfaceTextures,
   getPlinthStoneTextures,
+  getTerrainGroundTextures,
   getWoodPbrTextures,
   patchSeasonalMaterial,
 } from '../../engine/materials';
+import { useSceneStore } from '../../store';
 
 /**
  * Canonical spatial layout of the 4 «Кедровый квартал» village plots.
@@ -58,18 +60,18 @@ interface BollardPlacement {
 }
 
 const STREET_BOLLARDS: readonly BollardPlacement[] = [
-  // North curb bollards framing Plots #1, #2, #3
+  // North curb bollards framing Plots #1, #2, #3 (only 2 central soft fill PointLights total for locked 60 FPS)
   { x: -31.5, z: -4.15 },
-  { x: -22.6, z: -4.15, hasPointLight: true },
-  { x: -12.2, z: -4.15 },
-  { x: -3.2, z: -4.15, hasPointLight: true },
+  { x: -22.6, z: -4.15 },
+  { x: -12.2, z: -4.15, hasPointLight: true },
+  { x: -3.2, z: -4.15 },
   { x: 4.8, z: -4.15 },
-  { x: 12.6, z: -4.15 },
-  { x: 20.4, z: -4.15, hasPointLight: true },
+  { x: 12.6, z: -4.15, hasPointLight: true },
+  { x: 20.4, z: -4.15 },
   { x: 31.8, z: -4.15 },
   // South curb bollards framing Plot #4 & lane perspective
   { x: -26.0, z: 4.15 },
-  { x: -8.4, z: 4.15, hasPointLight: true },
+  { x: -8.4, z: 4.15 },
   { x: 8.4, z: 4.15 },
   { x: 25.5, z: 4.15 },
 ];
@@ -211,6 +213,40 @@ void main() {
 }
 `;
 
+const CONTACT_AO_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+}
+`;
+
+const CONTACT_AO_FRAGMENT = /* glsl */ `
+uniform float uAoOpacity;
+uniform float uFeather;
+uniform float uSnowAmount;
+
+varying vec2 vUv;
+
+void main() {
+  vec2 p = abs( vUv - 0.5 ) * 2.0;
+  float feather = clamp( uFeather, 0.08, 1.0 );
+  vec2 q = max( p - vec2( 1.0 - feather ), 0.0 );
+  float d = length( q ) / feather;
+  if ( d >= 1.0 ) discard;
+
+  float ao = pow( 1.0 - smoothstep( 0.0, 1.0, d ), 1.65 );
+  float alpha = ao * uAoOpacity;
+  if ( alpha < 0.004 ) discard;
+
+  // Cool Nordic navy-slate contact shadow on snow vs rich earth shadow on summer meadow
+  vec3 summerAo = vec3( 0.04, 0.06, 0.04 );
+  vec3 winterAo = vec3( 0.04, 0.07, 0.12 );
+  vec3 col = mix( summerAo, winterAo, clamp( uSnowAmount, 0.0, 1.0 ) );
+  gl_FragColor = vec4( col, alpha );
+}
+`;
+
 /** Minimalist Scandinavian low-poly SUV silhouette with optional snow dusting on roof/hood. */
 function ArchitecturalSuvSilhouette({
   position,
@@ -324,33 +360,35 @@ function ArchitecturalSuvSilhouette({
 export function StreetEnvironment() {
   const bermGroupRef = useRef<THREE.Group>(null);
   const sleighGroupRef = useRef<THREE.Group>(null);
-  const bollardLightsRef = useRef<Array<THREE.PointLight | null>>([]);
-  const acaciaBayLightRef = useRef<THREE.PointLight>(null);
-  const firepitLightRef = useRef<THREE.PointLight>(null);
-  const hotTubLightRef = useRef<THREE.PointLight>(null);
-  const birchUplight1Ref = useRef<THREE.PointLight>(null);
-  const birchUplight2Ref = useRef<THREE.PointLight>(null);
+  const westStreetLightRef = useRef<THREE.PointLight>(null);
+  const eastStreetLightRef = useRef<THREE.PointLight>(null);
 
   // Shared procedural PBR surface sets
+  const terrainTex = useMemo(() => getTerrainGroundTextures(), []);
   const cobbleTex = useMemo(() => getCobblestoneStreetTextures(), []);
   const stoneTex = useMemo(() => getPlinthStoneTextures(), []);
   const deckTex = useMemo(() => getFloorSurfaceTextures('deck'), []);
   const cedarTex = useMemo(() => getWoodPbrTextures('cedar'), []);
   const pineTex = useMemo(() => getWoodPbrTextures('pine'), []);
 
-  // Materials patched with GlobalSeasonalUniforms
+  // Materials patched with GlobalSeasonalUniforms + progressive polygonOffset to prevent any ground Z-fighting
   const meadowSnowGroundMat = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#2F3F2B'),
-      roughness: 0.88,
+      color: new THREE.Color('#D8DFCE'),
+      map: terrainTex.map,
+      normalMap: terrainTex.normalMap,
+      normalScale: new THREE.Vector2(0.88, 0.88),
+      roughnessMap: terrainTex.roughnessMap,
+      roughness: 0.9,
       metalness: 0.0,
     });
     return patchSeasonalMaterial(mat, {
       allowSnow: true,
       snowStrength: 0.96,
       allowWetness: true,
+      allowSeasonalGrassTint: true,
     });
-  }, []);
+  }, [terrainTex]);
 
   const roadCobbleMat = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
@@ -362,6 +400,9 @@ export function StreetEnvironment() {
       roughness: 0.46,
       metalness: 0.06,
       envMapIntensity: 1.25,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     // Cleared roadbed with subtle winter frost edges & wet specular sheen
     return patchSeasonalMaterial(mat, {
@@ -372,16 +413,19 @@ export function StreetEnvironment() {
   }, [cobbleTex]);
 
   const heatedApronMat = useMemo(() => {
-    // Heated driveway aprons stay dark wet snow-free granite even in deep winter!
+    // Heated driveway aprons stay dark wet snow-free basalt granite even in deep winter!
     const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#282D35'),
+      color: new THREE.Color('#39404A'),
       map: stoneTex.map,
       normalMap: stoneTex.normalMap,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: stoneTex.roughnessMap,
-      roughness: 0.28,
+      roughness: 0.34,
       metalness: 0.08,
-      envMapIntensity: 1.35,
+      envMapIntensity: 1.3,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     return patchSeasonalMaterial(mat, {
       allowSnow: false,
@@ -526,7 +570,7 @@ export function StreetEnvironment() {
   const bollardPoolUniforms = useMemo(
     () => ({
       uInteriorGlow: GlobalSeasonalUniforms.uInteriorGlow,
-      uPoolStrength: { value: 0.42 },
+      uPoolStrength: { value: 0.48 },
       uWindowGrid: { value: 0.0 },
     }),
     [],
@@ -535,9 +579,75 @@ export function StreetEnvironment() {
   const acaciaWindowPoolUniforms = useMemo(
     () => ({
       uInteriorGlow: GlobalSeasonalUniforms.uInteriorGlow,
-      uPoolStrength: { value: 0.54 },
+      uPoolStrength: { value: 0.64 },
       uWindowGrid: { value: 1.0 },
     }),
+    [],
+  );
+
+  const firepitPoolUniforms = useMemo(
+    () => ({
+      uInteriorGlow: GlobalSeasonalUniforms.uInteriorGlow,
+      uPoolStrength: { value: 0.56 },
+      uWindowGrid: { value: 0.0 },
+    }),
+    [],
+  );
+
+  const houseAoMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: CONTACT_AO_VERTEX,
+        fragmentShader: CONTACT_AO_FRAGMENT,
+        uniforms: {
+          uAoOpacity: { value: 0.56 },
+          uFeather: { value: 0.34 },
+          uSnowAmount: GlobalSeasonalUniforms.uSnowAmount,
+        },
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    [],
+  );
+
+  const stripAoMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: CONTACT_AO_VERTEX,
+        fragmentShader: CONTACT_AO_FRAGMENT,
+        uniforms: {
+          uAoOpacity: { value: 0.36 },
+          uFeather: { value: 0.48 },
+          uSnowAmount: GlobalSeasonalUniforms.uSnowAmount,
+        },
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    [],
+  );
+
+  const radialAoMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: CONTACT_AO_VERTEX,
+        fragmentShader: CONTACT_AO_FRAGMENT,
+        uniforms: {
+          uAoOpacity: { value: 0.46 },
+          uFeather: { value: 1.0 },
+          uSnowAmount: GlobalSeasonalUniforms.uSnowAmount,
+        },
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      }),
     [],
   );
 
@@ -554,6 +664,9 @@ export function StreetEnvironment() {
       dwarfPineMat.dispose();
       bollardLensMat.dispose();
       firepitEmberMat.dispose();
+      houseAoMat.dispose();
+      stripAoMat.dispose();
+      radialAoMat.dispose();
       chimneySmokeGeo.dispose();
       hotTubSteamGeo.dispose();
     };
@@ -569,6 +682,9 @@ export function StreetEnvironment() {
     dwarfPineMat,
     bollardLensMat,
     firepitEmberMat,
+    houseAoMat,
+    stripAoMat,
+    radialAoMat,
     chimneySmokeGeo,
     hotTubSteamGeo,
   ]);
@@ -577,6 +693,7 @@ export function StreetEnvironment() {
     const snowAmt = GlobalSeasonalUniforms.uSnowAmount.value;
     const glow = GlobalSeasonalUniforms.uInteriorGlow.value;
     const t = GlobalSeasonalUniforms.uTime.value;
+    const state = useSceneStore.getState();
 
     // Physically melt sculpted curb snow berms into the ground as uSnowAmount -> 0
     if (bermGroupRef.current) {
@@ -593,29 +710,25 @@ export function StreetEnvironment() {
     chimneySmokeUniforms.uPlumeOpacity.value = 0.09 + 0.17 * snowAmt;
     hotTubSteamUniforms.uPlumeOpacity.value = 0.10 + 0.24 * snowAmt;
 
-    // Synchronize 2700K bollard lenses & storytelling point lights with time-of-day uInteriorGlow
-    bollardLensMat.emissiveIntensity = 0.15 + glow * 2.35;
-    for (const pl of bollardLightsRef.current) {
-      if (pl) {
-        pl.intensity = glow * 2.2;
-      }
-    }
-    if (acaciaBayLightRef.current) {
-      acaciaBayLightRef.current.intensity = glow * 3.4;
-    }
+    // Synchronize 2700K bollard lenses & at most 2 soft street fill lights
+    bollardLensMat.emissiveIntensity = 0.18 + glow * 2.35;
+
     const flicker = 0.88 + 0.12 * Math.sin(t * 7.3) * Math.cos(t * 4.1);
     firepitEmberMat.emissiveIntensity = (1.35 + glow * 1.45) * flicker;
-    if (firepitLightRef.current) {
-      firepitLightRef.current.intensity = (0.7 + glow * 2.1) * flicker;
+    firepitPoolUniforms.uPoolStrength.value = 0.54 * flicker;
+
+    // Constant NUM_POINT_LIGHTS=2 invariant across all modes (zero Three.js shader recompiles!):
+    // - STREET_OVERVIEW: 2 street fill PointLights active + 0 house interior PointLights = 2 total
+    // - Focused house / Plot #4: 0 street fill PointLights + 2 focused house interior PointLights = 2 total
+    const isOverview = state.mode === 'STREET_OVERVIEW';
+
+    if (westStreetLightRef.current) {
+      westStreetLightRef.current.visible = isOverview;
+      westStreetLightRef.current.intensity = isOverview ? glow * 2.6 : 0;
     }
-    if (hotTubLightRef.current) {
-      hotTubLightRef.current.intensity = 0.4 + glow * 1.4;
-    }
-    if (birchUplight1Ref.current) {
-      birchUplight1Ref.current.intensity = glow * 1.85;
-    }
-    if (birchUplight2Ref.current) {
-      birchUplight2Ref.current.intensity = glow * 1.85;
+    if (eastStreetLightRef.current) {
+      eastStreetLightRef.current.visible = isOverview;
+      eastStreetLightRef.current.intensity = isOverview ? glow * 2.6 : 0;
     }
   });
 
@@ -631,11 +744,11 @@ export function StreetEnvironment() {
   return (
     <group name="kedr-street-environment">
       {/* =====================================================================
-          1. VILLAGE GROUND PLANE (Y = 0 flat across all 4 plot pads)
+          1. VILLAGE GROUND PLANE (Layer 0: Y = 0.000, textured seasonal turf & snow)
          ===================================================================== */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, -0.004, 0]}
+        position={[0, 0, 0]}
         material={meadowSnowGroundMat}
         receiveShadow
       >
@@ -643,11 +756,55 @@ export function StreetEnvironment() {
       </mesh>
 
       {/* =====================================================================
-          2. CLEARED DARK COBBLESTONE VILLAGE LANE (Z in [-3.8, +3.8]) & CURBS
+          1B. SOFT FEATHERED CONTACT-AO SHADOW APRONS (Layer 1: Y = 0.008)
+              Anchors all 3 showcase houses, curbs, walkways, carport & spa deck cleanly
+         ===================================================================== */}
+      <group name="contact-ao-aprons">
+        {/* Plot #1 «Бегония» house contact AO */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-21, 0.008, -15.5]} material={houseAoMat} renderOrder={1}>
+          <planeGeometry args={[13.6, 10.6]} />
+        </mesh>
+        {/* Plot #2 «Акация» house contact AO */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, -15.5]} material={houseAoMat} renderOrder={1}>
+          <planeGeometry args={[13.4, 11.4]} />
+        </mesh>
+        {/* Plot #3 «Юнко» house contact AO */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[22, 0.008, -16.0]} material={houseAoMat} renderOrder={1}>
+          <planeGeometry args={[13.4, 14.4]} />
+        </mesh>
+        {/* Road curb grounding shadows */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, -4.08]} material={stripAoMat} renderOrder={1}>
+          <planeGeometry args={[148, 1.15]} />
+        </mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 4.08]} material={stripAoMat} renderOrder={1}>
+          <planeGeometry args={[148, 1.15]} />
+        </mesh>
+        {/* Begonia carport & walkway grounding shadows */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-28.1, 0.008, -14.0]} material={stripAoMat} renderOrder={1}>
+          <planeGeometry args={[4.2, 6.6]} />
+        </mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-21, 0.008, -6.95]} material={stripAoMat} renderOrder={1}>
+          <planeGeometry args={[2.3, 5.8]} />
+        </mesh>
+        {/* Acacia stone walk grounding shadow */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[2.6, 0.008, -6.8]} material={stripAoMat} renderOrder={1}>
+          <planeGeometry args={[2.6, 5.8]} />
+        </mesh>
+        {/* Junko spa deck & firepit patio grounding shadows */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[18.5, 0.008, -23.95]} material={stripAoMat} renderOrder={1}>
+          <planeGeometry args={[4.8, 4.6]} />
+        </mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[30.1, 0.008, -15.0]} material={radialAoMat} renderOrder={1}>
+          <planeGeometry args={[5.5, 5.5]} />
+        </mesh>
+      </group>
+
+      {/* =====================================================================
+          2. CLEARED DARK COBBLESTONE VILLAGE LANE (Layer 2: Y = 0.014) & CURBS
          ===================================================================== */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, 0.006, 0]}
+        position={[0, 0.014, 0]}
         material={roadCobbleMat}
         receiveShadow
       >
@@ -655,10 +812,10 @@ export function StreetEnvironment() {
       </mesh>
 
       {/* Granite road curbs */}
-      <mesh position={[0, 0.04, -3.86]} material={heatedApronMat} receiveShadow>
+      <mesh position={[0, 0.046, -3.86]} material={heatedApronMat} receiveShadow>
         <boxGeometry args={[148, 0.08, 0.14]} />
       </mesh>
-      <mesh position={[0, 0.04, 3.86]} material={heatedApronMat} receiveShadow>
+      <mesh position={[0, 0.046, 3.86]} material={heatedApronMat} receiveShadow>
         <boxGeometry args={[148, 0.08, 0.14]} />
       </mesh>
 
@@ -678,49 +835,54 @@ export function StreetEnvironment() {
         ))}
       </group>
 
-      {/* Heated wet-stone driveway aprons connecting lane into Plots #1, #2, #3, #4 */}
+      {/* Heated wet-stone driveway aprons (Layer 3: Y = 0.020, cleanly outside roadbed curbs) */}
       {/* Plot #1 (Begonia) carport apron */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[-28.1, 0.009, -9.2]}
+        position={[-28.1, 0.02, -9.25]}
         material={heatedApronMat}
         receiveShadow
       >
-        <planeGeometry args={[3.4, 10.6]} />
+        <planeGeometry args={[3.4, 10.5]} />
       </mesh>
       {/* Plot #2 (Acacia) stone entry apron */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[2.6, 0.009, -6.7]}
+        position={[2.6, 0.02, -6.75]}
         material={heatedApronMat}
         receiveShadow
       >
-        <planeGeometry args={[2.2, 5.6]} />
+        <planeGeometry args={[2.2, 5.5]} />
       </mesh>
       {/* Plot #3 (Junko) dark wet-stone heated executive driveway apron */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[14.5, 0.01, -8.3]}
+        position={[14.5, 0.02, -8.4]}
         material={heatedApronMat}
         receiveShadow
       >
-        <planeGeometry args={[3.8, 9.0]} />
+        <planeGeometry args={[3.8, 8.8]} />
       </mesh>
       {/* Plot #4 (Custom Builder) street entry threshold */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, 0.009, 5.2]}
+        position={[0, 0.02, 5.25]}
         material={heatedApronMat}
         receiveShadow
       >
-        <planeGeometry args={[4.4, 2.6]} />
+        <planeGeometry args={[4.4, 2.5]} />
       </mesh>
 
       {/* =====================================================================
           3. WARM 2700K ARCHITECTURAL BOLLARD LANTERNS & SNOW AMBER POOLS
+             At most 2 soft street fill PointLights total; all bollards use emissive lenses + decals
          ===================================================================== */}
       {STREET_BOLLARDS.map((b, idx) => (
         <group key={idx} position={[b.x, 0, b.z]}>
+          {/* Grounding radial contact-AO shadow at bollard base */}
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.023, 0]} material={radialAoMat} renderOrder={2}>
+            <planeGeometry args={[0.92, 0.92]} />
+          </mesh>
           {/* Dark anodized graphite bollard column */}
           <mesh position={[0, 0.36, 0]} material={darkMetalMat} castShadow receiveShadow>
             <boxGeometry args={[0.14, 0.72, 0.14]} />
@@ -733,28 +895,29 @@ export function StreetEnvironment() {
           <mesh position={[0, 0.77, 0]} material={bollardLensMat}>
             <boxGeometry args={[0.11, 0.12, 0.11]} />
           </mesh>
-          {/* Soft warm amber pool projected onto surrounding snow & cobbles */}
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.014, 0]} renderOrder={4}>
-            <planeGeometry args={[4.6, 4.6]} />
+          {/* Soft warm amber pool projected onto surrounding snow & cobbles (Layer 4: Y = 0.028) */}
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.028, 0]} renderOrder={4}>
+            <planeGeometry args={[4.8, 4.8]} />
             <shaderMaterial
               vertexShader={AMBER_POOL_VERTEX}
               fragmentShader={AMBER_POOL_FRAGMENT}
               uniforms={bollardPoolUniforms}
               transparent
               depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-4}
+              polygonOffsetUnits={-4}
               blending={THREE.AdditiveBlending}
             />
           </mesh>
           {b.hasPointLight && (
             <pointLight
-              ref={(el) => {
-                bollardLightsRef.current[idx] = el;
-              }}
-              position={[0, 0.85, 0]}
+              ref={b.x < 0 ? westStreetLightRef : eastStreetLightRef}
+              position={[0, 1.35, 0]}
               color="#EDA958"
-              intensity={2.2}
-              distance={13}
-              decay={1.8}
+              intensity={2.6}
+              distance={22}
+              decay={1.65}
             />
           )}
         </group>
@@ -770,16 +933,16 @@ export function StreetEnvironment() {
         {begoniaWalkPlanks.map((zPos, idx) => (
           <mesh
             key={idx}
-            position={[-21, 0.022, zPos]}
+            position={[-21, 0.036, zPos]}
             material={larchWalkMat}
             castShadow
             receiveShadow
           >
-            <boxGeometry args={[1.45, 0.04, 0.34]} />
+            <boxGeometry args={[1.45, 0.036, 0.34]} />
           </mesh>
         ))}
         {/* Subtle warm under-boardwalk LED grazing strips */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-21, 0.012, -6.95]} renderOrder={4}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-21, 0.028, -6.95]} renderOrder={4}>
           <planeGeometry args={[2.5, 5.6]} />
           <shaderMaterial
             vertexShader={AMBER_POOL_VERTEX}
@@ -787,6 +950,9 @@ export function StreetEnvironment() {
             uniforms={bollardPoolUniforms}
             transparent
             depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-4}
+            polygonOffsetUnits={-4}
             blending={THREE.AdditiveBlending}
           />
         </mesh>
@@ -924,15 +1090,15 @@ export function StreetEnvironment() {
           </group>
         ))}
 
-        {/* Natural stone stepping pavers from street apron toward Acacia entry & bay */}
+        {/* Natural stone stepping pavers resting flush on top of Acacia apron (bottom = 0.020) */}
         {[-4.8, -5.8, -6.8, -7.8, -8.8].map((sz, idx) => (
           <mesh
             key={idx}
-            position={[2.6, 0.018, sz]}
+            position={[2.6, 0.036, sz]}
             material={heatedApronMat}
             receiveShadow
           >
-            <boxGeometry args={[1.38, 0.03, 0.68]} />
+            <boxGeometry args={[1.38, 0.032, 0.68]} />
           </mesh>
         ))}
 
@@ -989,23 +1155,18 @@ export function StreetEnvironment() {
           />
         </mesh>
 
-        {/* Warm 2700K double-height glazed bay bounce light & window-grid projection on snow ([0, 0.2, -9]) */}
-        <pointLight
-          ref={acaciaBayLightRef}
-          position={[0, 1.35, -8.8]}
-          color="#EDA958"
-          intensity={3.4}
-          distance={12}
-          decay={1.7}
-        />
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.018, -7.4]} renderOrder={5}>
-          <planeGeometry args={[6.6, 5.2]} />
+        {/* Warm 2700K double-height glazed bay window-grid projection on snow (above pavers, zero Z-fighting) */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.056, -7.4]} renderOrder={5}>
+          <planeGeometry args={[7.2, 5.6]} />
           <shaderMaterial
             vertexShader={AMBER_POOL_VERTEX}
             fragmentShader={AMBER_POOL_FRAGMENT}
             uniforms={acaciaWindowPoolUniforms}
             transparent
             depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-5}
+            polygonOffsetUnits={-5}
             blending={THREE.AdditiveBlending}
           />
         </mesh>
@@ -1019,9 +1180,13 @@ export function StreetEnvironment() {
              up-lit birch trunks, and executive SUV on heated apron ([+14.5, 0, -9.5]).
          ===================================================================== */}
       <group name="plot-3-junko-story">
+        {/* Grounding contact shadow beneath executive SUV on heated driveway */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[14.5, 0.024, -9.5]} material={radialAoMat} renderOrder={2}>
+          <planeGeometry args={[2.8, 5.2]} />
+        </mesh>
         {/* Executive SUV parked on heated dark wet-stone driveway apron */}
         <ArchitecturalSuvSilhouette
-          position={[14.5, 0.01, -9.5]}
+          position={[14.5, 0.02, -9.5]}
           rotationY={0.04}
           bodyColor="#1D222B"
           scale={1.03}
@@ -1053,9 +1218,24 @@ export function StreetEnvironment() {
             <meshStandardMaterial
               color="#3A7A7C"
               emissive="#EDA958"
-              emissiveIntensity={1.15}
+              emissiveIntensity={1.25}
               roughness={0.12}
               metalness={0.15}
+            />
+          </mesh>
+          {/* Warm amber spa spill decal on larch deck */}
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.148, -0.15]} renderOrder={4}>
+            <planeGeometry args={[3.5, 3.5]} />
+            <shaderMaterial
+              vertexShader={AMBER_POOL_VERTEX}
+              fragmentShader={AMBER_POOL_FRAGMENT}
+              uniforms={bollardPoolUniforms}
+              transparent
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-4}
+              polygonOffsetUnits={-4}
+              blending={THREE.AdditiveBlending}
             />
           </mesh>
           {/* Two-tier cedar entry steps facing sauna exit (+Z) */}
@@ -1065,15 +1245,6 @@ export function StreetEnvironment() {
           <mesh position={[0, 0.46, 0.86]} material={cedarPropMat} castShadow>
             <boxGeometry args={[0.88, 0.22, 0.34]} />
           </mesh>
-
-          <pointLight
-            ref={hotTubLightRef}
-            position={[0, 1.35, -0.15]}
-            color="#F0AC5B"
-            intensity={1.5}
-            distance={7}
-            decay={1.8}
-          />
 
           {/* Gently rising warm spa steam clouds in winter frost */}
           <mesh
@@ -1094,13 +1265,29 @@ export function StreetEnvironment() {
 
         {/* Corten-Steel Firepit Patio & Lounge Benches near right side terrace ([+30.1, 0, -15.0]) */}
         <group position={[30.1, 0, -15.0]}>
-          {/* Circular dark stone gravel patio pad */}
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]} material={heatedApronMat} receiveShadow>
+          {/* Circular dark stone gravel patio pad (Layer 3: Y = 0.020) */}
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} material={heatedApronMat} receiveShadow>
             <circleGeometry args={[2.35, 24]} />
           </mesh>
-          {/* Stepping stone link toward Junko right terrace ([+29.2, 0, -15]) */}
-          <mesh position={[-1.4, 0.015, 0]} material={heatedApronMat} receiveShadow>
-            <boxGeometry args={[1.2, 0.03, 1.1]} />
+          {/* Stepping stone link flush on top of patio edge (bottom = 0.020 -> zero Z-fighting) */}
+          <mesh position={[-2.45, 0.034, 0]} material={heatedApronMat} receiveShadow>
+            <boxGeometry args={[1.1, 0.028, 1.1]} />
+          </mesh>
+
+          {/* Warm flickering ember glow decal projected across firepit patio */}
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.028, 0]} renderOrder={4}>
+            <planeGeometry args={[5.4, 5.4]} />
+            <shaderMaterial
+              vertexShader={AMBER_POOL_VERTEX}
+              fragmentShader={AMBER_POOL_FRAGMENT}
+              uniforms={firepitPoolUniforms}
+              transparent
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-4}
+              polygonOffsetUnits={-4}
+              blending={THREE.AdditiveBlending}
+            />
           </mesh>
 
           {/* Corten-steel firepit pedestal & weathered hemisphere bowl */}
@@ -1115,7 +1302,7 @@ export function StreetEnvironment() {
           >
             <sphereGeometry args={[0.64, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
           </mesh>
-          {/* Glowing cedar & charcoal embers (crosses 1.02 Bloom threshold!) */}
+          {/* Glowing cedar & charcoal embers (crosses 1.08 Bloom threshold!) */}
           <mesh position={[0, 0.36, 0]} rotation={[-Math.PI / 2, 0, 0]} material={firepitEmberMat}>
             <circleGeometry args={[0.50, 18]} />
           </mesh>
@@ -1126,15 +1313,6 @@ export function StreetEnvironment() {
           <mesh position={[-0.05, 0.44, 0.03]} rotation={[-0.25, -0.7, 1.28]} material={darkMetalMat}>
             <cylinderGeometry args={[0.045, 0.05, 0.48, 7]} />
           </mesh>
-
-          <pointLight
-            ref={firepitLightRef}
-            position={[0, 0.72, 0]}
-            color="#F08A38"
-            intensity={2.6}
-            distance={9.5}
-            decay={1.8}
-          />
 
           {/* Twin architectural cedar & dark-steel lounge benches flanking the firepit */}
           {(
@@ -1157,13 +1335,13 @@ export function StreetEnvironment() {
           ))}
         </group>
 
-        {/* Architectural Ground Uplights grazing Junko's flanking Silver Birch trunks */}
+        {/* Architectural Ground Uplights grazing Junko's flanking Silver Birch trunks (emissive + warm decal) */}
         {(
           [
-            [12.1, -7.2, birchUplight1Ref] as const,
-            [32.6, -8.4, birchUplight2Ref] as const,
-          ]
-        ).map(([ux, uz, refObj], idx) => (
+            [12.1, -7.2],
+            [32.6, -8.4],
+          ] as const
+        ).map(([ux, uz], idx) => (
           <group key={idx} position={[ux, 0, uz]}>
             <mesh position={[0.32, 0.025, 0.32]} material={darkMetalMat}>
               <cylinderGeometry args={[0.09, 0.11, 0.05, 12]} />
@@ -1171,14 +1349,20 @@ export function StreetEnvironment() {
             <mesh position={[0.32, 0.052, 0.32]} rotation={[-Math.PI / 2, 0, 0]} material={bollardLensMat}>
               <circleGeometry args={[0.065, 12]} />
             </mesh>
-            <pointLight
-              ref={refObj}
-              position={[0.38, 0.28, 0.38]}
-              color="#EDA958"
-              intensity={1.85}
-              distance={7.5}
-              decay={1.7}
-            />
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0.32, 0.028, 0.32]} renderOrder={4}>
+              <planeGeometry args={[2.8, 2.8]} />
+              <shaderMaterial
+                vertexShader={AMBER_POOL_VERTEX}
+                fragmentShader={AMBER_POOL_FRAGMENT}
+                uniforms={bollardPoolUniforms}
+                transparent
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-4}
+                polygonOffsetUnits={-4}
+                blending={THREE.AdditiveBlending}
+              />
+            </mesh>
           </group>
         ))}
       </group>

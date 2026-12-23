@@ -1,6 +1,6 @@
 import { Environment, Lightformer } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Bloom, EffectComposer, Vignette } from '@react-three/postprocessing';
+import { Bloom, EffectComposer, N8AO, Vignette } from '@react-three/postprocessing';
 import { damp, damp3, dampC } from 'maath/easing';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -490,17 +490,37 @@ export function AtmosphereRig() {
         />
       </Environment>
 
-      {/* Postprocessing scaled cleanly by qualityTier (Bloom threshold 1.02 catches only 2700K glow & lasers) */}
-      {qualityTier !== 'low' && (
-        <EffectComposer multisampling={qualityTier === 'high' ? 4 : 0}>
-          <Bloom
-            luminanceThreshold={1.02}
-            luminanceSmoothing={0.24}
-            mipmapBlur
-            intensity={qualityTier === 'high' ? 0.68 : 0.5}
-            radius={0.62}
+      {/* Postprocessing scaled cleanly by qualityTier: lightweight half-res N8AO on high, Bloom + Vignette on high/medium */}
+      {qualityTier === 'high' && (
+        <EffectComposer multisampling={2}>
+          <N8AO
+            aoRadius={0.85}
+            intensity={1.65}
+            distanceFalloff={0.8}
+            halfRes
+            aoSamples={8}
+            denoiseSamples={4}
           />
-          <Vignette eskil={false} offset={0.22} darkness={qualityTier === 'high' ? 0.46 : 0.4} />
+          <Bloom
+            luminanceThreshold={1.08}
+            luminanceSmoothing={0.22}
+            mipmapBlur
+            intensity={0.48}
+            radius={0.58}
+          />
+          <Vignette eskil={false} offset={0.28} darkness={0.34} />
+        </EffectComposer>
+      )}
+      {qualityTier === 'medium' && (
+        <EffectComposer multisampling={0}>
+          <Bloom
+            luminanceThreshold={1.08}
+            luminanceSmoothing={0.22}
+            mipmapBlur
+            intensity={0.42}
+            radius={0.54}
+          />
+          <Vignette eskil={false} offset={0.28} darkness={0.34} />
         </EffectComposer>
       )}
     </>

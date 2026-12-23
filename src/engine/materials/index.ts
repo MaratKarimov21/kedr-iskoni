@@ -9,13 +9,16 @@ export {
 
 export {
   GlobalAtmosphereUniforms,
+  GlobalCameraOcclusionUniforms,
   GlobalSeasonalUniforms,
   computeInteriorGlowTarget,
+  patchCameraTreeOcclusion,
   patchSeasonalMaterial,
   triggerCraftsmanshipScannerWave,
   updateGlobalSeasonalUniforms,
 } from './seasonalShaderPatch';
 export type {
+  GlobalCameraOcclusionUniformMap,
   GlobalSeasonalUniformMap,
   PatchSeasonalMaterialOptions,
 } from './seasonalShaderPatch';
@@ -25,6 +28,7 @@ export {
   getFloorSurfaceTextures,
   getPlinthStoneTextures,
   getRoofPbrTextures,
+  getTerrainGroundTextures,
   getWoodPbrTextures,
 } from './woodTextureFactory';
 export type { SurfacePbrTextureSet, WoodPbrTextureSet } from './woodTextureFactory';

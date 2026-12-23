@@ -1,6 +1,15 @@
+import { useFrame } from '@react-three/fiber';
+import { damp, damp3 } from 'maath/easing';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { GlobalSeasonalUniforms, patchSeasonalMaterial } from '../../engine/materials';
+import {
+  GlobalCameraOcclusionUniforms,
+  GlobalSeasonalUniforms,
+  patchCameraTreeOcclusion,
+  patchSeasonalMaterial,
+} from '../../engine/materials';
+import { useSceneStore } from '../../store';
+import { STREET_PLOTS } from './StreetEnvironment';
 
 interface TreePlacement {
   readonly x: number;
@@ -9,6 +18,8 @@ interface TreePlacement {
   readonly rotY: number;
   readonly seed: number;
 }
+
+const GOLDEN_ANGLE_RAD = 2.399963229728653;
 
 function seededRandom(seed: number): () => number {
   let s = seed | 0;
@@ -35,19 +46,24 @@ function isOutsideKeepoutZones(x: number, z: number): boolean {
   return true;
 }
 
-/** Merges simple indexed `BufferGeometry` primitives without external helper imports. */
-function mergeIndexedGeometries(geos: readonly THREE.BufferGeometry[]): THREE.BufferGeometry {
+/** Merges indexed or non-indexed `BufferGeometry` primitives while preserving optional vertex colors. */
+function mergeGeometries(geos: readonly THREE.BufferGeometry[]): THREE.BufferGeometry {
   let totalVerts = 0;
   let totalIndices = 0;
+  let hasColors = false;
 
   for (const g of geos) {
     totalVerts += g.attributes.position.count;
     totalIndices += g.index ? g.index.count : g.attributes.position.count;
+    if (g.attributes.color) {
+      hasColors = true;
+    }
   }
 
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
   const uvs = new Float32Array(totalVerts * 2);
+  const colors = hasColors ? new Float32Array(totalVerts * 3) : null;
   const indices = new Uint32Array(totalIndices);
 
   let vertOffset = 0;
@@ -57,21 +73,35 @@ function mergeIndexedGeometries(geos: readonly THREE.BufferGeometry[]): THREE.Bu
     const pos = g.attributes.position;
     const norm = g.attributes.normal;
     const uv = g.attributes.uv;
+    const col = g.attributes.color;
     const vCount = pos.count;
 
     for (let i = 0; i < vCount; i++) {
-      positions[(vertOffset + i) * 3] = pos.getX(i);
-      positions[(vertOffset + i) * 3 + 1] = pos.getY(i);
-      positions[(vertOffset + i) * 3 + 2] = pos.getZ(i);
+      const o3 = (vertOffset + i) * 3;
+      positions[o3] = pos.getX(i);
+      positions[o3 + 1] = pos.getY(i);
+      positions[o3 + 2] = pos.getZ(i);
 
       if (norm) {
-        normals[(vertOffset + i) * 3] = norm.getX(i);
-        normals[(vertOffset + i) * 3 + 1] = norm.getY(i);
-        normals[(vertOffset + i) * 3 + 2] = norm.getZ(i);
+        normals[o3] = norm.getX(i);
+        normals[o3 + 1] = norm.getY(i);
+        normals[o3 + 2] = norm.getZ(i);
       }
       if (uv) {
-        uvs[(vertOffset + i) * 2] = uv.getX(i);
-        uvs[(vertOffset + i) * 2 + 1] = uv.getY(i);
+        const o2 = (vertOffset + i) * 2;
+        uvs[o2] = uv.getX(i);
+        uvs[o2 + 1] = uv.getY(i);
+      }
+      if (colors) {
+        if (col) {
+          colors[o3] = col.getX(i);
+          colors[o3 + 1] = col.getY(i);
+          colors[o3 + 2] = col.getZ(i);
+        } else {
+          colors[o3] = 1;
+          colors[o3 + 1] = 1;
+          colors[o3 + 2] = 1;
+        }
       }
     }
 
@@ -96,53 +126,287 @@ function mergeIndexedGeometries(geos: readonly THREE.BufferGeometry[]): THREE.Bu
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (colors) {
+    merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   return merged;
 }
 
-/** Builds a sculpted 5-tier Siberian cedar / taiga pine bough crown geometry (height ~10m at scale 1). */
-function createSiberianCedarBoughGeometry(): THREE.BufferGeometry {
-  const tiers: ReadonlyArray<readonly [number, number, number, number]> = [
-    // [radius, height, centerY, radialSegments]
-    [2.55, 2.75, 2.65, 9],
-    [2.20, 2.55, 4.25, 9],
-    [1.82, 2.35, 5.75, 8],
-    [1.38, 2.15, 7.15, 8],
-    [0.88, 1.95, 8.45, 7],
-  ];
+/**
+ * Applies smooth foliage normal transfer (blending geometric normal with outward/upward crown dome normal)
+ * and crown-cavity ambient occlusion vertex colors so tufted conifer boughs catch twilight rim lighting
+ * and realistic upper-surface snowdrifts without flat cone facets.
+ */
+function applyFoliageShadingAttributes(
+  geo: THREE.BufferGeometry,
+  crownBaseY: number,
+  crownTopY: number,
+  maxRadius: number,
+  innerAo: number,
+  macroNormalWeight = 0.34,
+): void {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const count = pos.count;
+  const colors = new Float32Array(count * 3);
+  const macroNormal = new THREE.Vector3();
+  const localNormal = new THREE.Vector3();
 
-  const rand = seededRandom(512);
+  const spanY = Math.max(1.0, crownTopY - crownBaseY);
+
+  for (let i = 0; i < count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    const hNorm = THREE.MathUtils.clamp((y - crownBaseY) / spanY, 0, 1);
+
+    // Blend smooth per-bough analytical normal with gentle canopy macro-normal so upper boughs
+    // catch snowy highlights while drooping undersides preserve rich dark evergreen needle depth
+    localNormal.set(norm.getX(i), norm.getY(i), norm.getZ(i)).normalize();
+    macroNormal.set(x * 0.9, 0.25 + hNorm * 0.55, z * 0.9).normalize();
+    localNormal.lerp(macroNormal, macroNormalWeight).normalize();
+    norm.setXYZ(i, localNormal.x, localNormal.y, localNormal.z);
+
+    // Deep shaded evergreen cavity near trunk -> sunlit/snowlit needles at outer drooping tips
+    const rNorm = THREE.MathUtils.clamp(r / Math.max(0.25, maxRadius * (1.05 - hNorm * 0.65)), 0, 1);
+    const upShade = THREE.MathUtils.clamp(localNormal.y * 0.5 + 0.5, 0, 1);
+    const ao = THREE.MathUtils.clamp(
+      innerAo + (1.0 - innerAo) * (rNorm * 0.65 + hNorm * 0.20 + upShade * 0.18),
+      innerAo,
+      1.06,
+    );
+
+    colors[i * 3] = ao * 0.96;
+    colors[i * 3 + 1] = ao * 1.02;
+    colors[i * 3 + 2] = ao * 0.98;
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+/**
+ * Sculpted organic Siberian cedar / taiga pine crown composed of 8 asymmetric drooping
+ * branch whorls rotated at golden-angle (`2.399 rad`) steps using smooth shared-vertex
+ * sculpted bough pads (zero flat low-poly cone facets) and an irregular windswept spire tip.
+ */
+function createSiberianCedarBoughGeometry(): THREE.BufferGeometry {
+  const rand = seededRandom(51209);
   const parts: THREE.BufferGeometry[] = [];
 
-  for (const [radius, height, centerY, segs] of tiers) {
-    const cone = new THREE.ConeGeometry(radius, height, segs, 2, false);
-    const pos = cone.attributes.position;
+  const whorls: ReadonlyArray<{
+    readonly y: number;
+    readonly reach: number;
+    readonly arms: number;
+    readonly padWidth: number;
+    readonly padHeight: number;
+    readonly droop: number;
+    readonly addSubTufts: boolean;
+  }> = [
+    { y: 2.18, reach: 2.55, arms: 6, padWidth: 0.94, padHeight: 0.50, droop: 0.48, addSubTufts: true },
+    { y: 3.16, reach: 2.34, arms: 5, padWidth: 0.88, padHeight: 0.47, droop: 0.42, addSubTufts: true },
+    { y: 4.12, reach: 2.08, arms: 5, padWidth: 0.80, padHeight: 0.44, droop: 0.36, addSubTufts: true },
+    { y: 5.06, reach: 1.82, arms: 5, padWidth: 0.74, padHeight: 0.41, droop: 0.30, addSubTufts: false },
+    { y: 5.96, reach: 1.54, arms: 5, padWidth: 0.66, padHeight: 0.38, droop: 0.24, addSubTufts: false },
+    { y: 6.82, reach: 1.24, arms: 4, padWidth: 0.58, padHeight: 0.35, droop: 0.18, addSubTufts: false },
+    { y: 7.62, reach: 0.94, arms: 4, padWidth: 0.50, padHeight: 0.32, droop: 0.13, addSubTufts: false },
+    { y: 8.38, reach: 0.64, arms: 4, padWidth: 0.42, padHeight: 0.29, droop: 0.08, addSubTufts: false },
+  ];
 
-    // Organic bough droop & natural scalloped silhouette
+  const sculptTuftPad = (
+    length: number,
+    height: number,
+    width: number,
+    droopTip: number,
+    phase: number,
+  ): THREE.BufferGeometry => {
+    // Smooth indexed sphere base (zero unshared-vertex crystalline facets!)
+    const pad = new THREE.SphereGeometry(1.0, 7, 5);
+    const pos = pad.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const px = pos.getX(i);
       const py = pos.getY(i);
       const pz = pos.getZ(i);
-      const r = Math.hypot(px, pz);
-      if (r > 0.05) {
-        const angle = Math.atan2(pz, px);
-        const scallop = 0.88 + 0.18 * Math.sin(angle * segs * 0.5 + centerY) + (rand() - 0.5) * 0.08;
-        const droop = -0.18 * (r / radius);
-        pos.setXYZ(i, px * scallop, py + droop, pz * scallop);
+      // Smooth continuous botanical undulation (periodic in angle so sphere seam stays airtight)
+      const angle = Math.atan2(pz, px);
+      const wave = 1.0 + 0.12 * Math.sin(angle * 3.0 + phase) + 0.07 * Math.cos(py * 4.0 + phase);
+      const outT = THREE.MathUtils.clamp((px + 1.0) * 0.5, 0, 1);
+      // Natural heavy Siberian snow-bent bough arch with fuller upper cushion & shaded concave underside
+      const archY = -droopTip * outT * outT + (py > 0 ? 0.12 * (1 - outT * 0.35) : -0.04);
+      const fanWidth = width * (0.68 + 0.40 * outT);
+      pos.setXYZ(
+        i,
+        px * length * wave,
+        py * height * (0.86 + 0.22 * (1 - outT)) + archY,
+        pz * fanWidth * wave,
+      );
+    }
+    pad.computeVertexNormals();
+    return pad;
+  };
+
+  whorls.forEach((w, whorlIdx) => {
+    const baseAz = whorlIdx * GOLDEN_ANGLE_RAD;
+
+    // Smooth shaded inner-core evergreen hub around trunk
+    const core = new THREE.SphereGeometry(w.reach * 0.44, 7, 4);
+    core.scale(1.0, 0.56, 1.0);
+    core.rotateY(baseAz);
+    core.translate((rand() - 0.5) * 0.12, w.y + 0.10, (rand() - 0.5) * 0.12);
+    core.computeVertexNormals();
+    parts.push(core);
+
+    for (let a = 0; a < w.arms; a++) {
+      const az = baseAz + (a / w.arms) * Math.PI * 2 + (rand() - 0.5) * 0.44;
+      const armReach = w.reach * (0.76 + rand() * 0.36);
+      const armDroop = w.droop * (0.72 + rand() * 0.52);
+      const boughPitch = -(0.18 + rand() * 0.16);
+      const phase = rand() * Math.PI * 2;
+
+      const tuft = sculptTuftPad(armReach * 0.64, w.padHeight, w.padWidth, armDroop * 0.68, phase);
+      tuft.rotateZ(boughPitch);
+      tuft.rotateY(-az);
+      tuft.translate(
+        Math.cos(az) * armReach * 0.56,
+        w.y - armDroop * 0.30 + (rand() - 0.5) * 0.22,
+        Math.sin(az) * armReach * 0.56,
+      );
+      parts.push(tuft);
+
+      // Secondary tufted outer spray on lower heavy cedar boughs for rich organic outline
+      if (w.addSubTufts && a % 2 === 0) {
+        const subAz = az + (rand() > 0.5 ? 0.36 : -0.36);
+        const subReach = armReach * (0.70 + rand() * 0.18);
+        const subTuft = sculptTuftPad(
+          subReach * 0.42,
+          w.padHeight * 0.72,
+          w.padWidth * 0.68,
+          armDroop * 0.48,
+          phase + 1.7,
+        );
+        subTuft.rotateZ(boughPitch - 0.08);
+        subTuft.rotateY(-subAz);
+        subTuft.translate(
+          Math.cos(subAz) * subReach * 0.78,
+          w.y - armDroop * 0.66,
+          Math.sin(subAz) * subReach * 0.78,
+        );
+        parts.push(subTuft);
       }
     }
-    cone.translate(0, centerY, 0);
-    cone.computeVertexNormals();
-    parts.push(cone);
+  });
+
+  // Windswept organic spire leader crown (3 smooth tapered needle tufts at top)
+  const spireClusters: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [0.06, 8.95, -0.04, 0.52, 0.72],
+    [-0.08, 9.48, 0.06, 0.36, 0.62],
+    [0.03, 9.95, -0.02, 0.21, 0.50],
+  ];
+  for (const [sx, sy, sz, sr, sh] of spireClusters) {
+    const tip = new THREE.SphereGeometry(sr, 7, 5);
+    tip.scale(1.0, sh / sr, 0.92);
+    tip.rotateY(rand() * Math.PI * 2);
+    tip.translate(sx, sy, sz);
+    tip.computeVertexNormals();
+    parts.push(tip);
   }
 
-  return mergeIndexedGeometries(parts);
+  const merged = mergeGeometries(parts);
+  applyFoliageShadingAttributes(merged, 1.8, 10.2, 2.7, 0.48, 0.28);
+  return merged;
 }
 
+/** Tapered Siberian cedar trunk with basal root flare, organic subtle sway, and lower branch stubs. */
 function createCedarTrunkGeometry(): THREE.BufferGeometry {
-  const trunk = new THREE.CylinderGeometry(0.14, 0.34, 6.6, 7, 1);
-  trunk.translate(0, 3.3, 0);
-  return trunk;
+  const parts: THREE.BufferGeometry[] = [];
+  const trunkH = 7.4;
+  const trunk = new THREE.CylinderGeometry(0.10, 0.36, trunkH, 8, 5);
+  const pos = trunk.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i) + trunkH * 0.5;
+    const pz = pos.getZ(i);
+    const t = THREE.MathUtils.clamp(py / trunkH, 0, 1);
+
+    // Subtle basal root flare near snowline + gentle natural wind bow
+    const flare = 1.0 + Math.pow(Math.max(0, 1.0 - t * 4.2), 2.2) * 0.42;
+    const bendX = Math.sin(t * Math.PI) * 0.09;
+    const bendZ = Math.sin(t * Math.PI * 0.8) * 0.06;
+    pos.setXYZ(i, px * flare + bendX, py, pz * flare + bendZ);
+  }
+  trunk.computeVertexNormals();
+  parts.push(trunk);
+
+  // Subtle lower deadwood branch stubs visible below lowest snow-laden boughs
+  const stubs: ReadonlyArray<readonly [number, number, number]> = [
+    [1.65, 0.8, 0.52],
+    [1.92, 3.1, 0.46],
+    [2.12, 5.2, 0.42],
+  ];
+  for (const [sy, saz, slen] of stubs) {
+    const stub = new THREE.CylinderGeometry(0.018, 0.042, slen, 5, 1);
+    stub.translate(0, slen * 0.5, 0);
+    stub.rotateZ(-1.18);
+    stub.rotateY(saz);
+    stub.translate(0, sy, 0);
+    stub.computeVertexNormals();
+    parts.push(stub);
+  }
+
+  return mergeGeometries(parts);
+}
+
+/** Procedural dark furrowed Siberian pine/cedar bark texture (reddish-umber plates & charcoal fissures). */
+function createCedarBarkTexture(): THREE.DataTexture {
+  const w = 128;
+  const h = 256;
+  const data = new Uint8Array(w * h * 4);
+  const rand = seededRandom(7331);
+
+  // Precompute horizontal column ridge phases for continuous vertical bark furrows
+  const colRidges = new Float32Array(w);
+  for (let x = 0; x < w; x++) {
+    const u = (x / w) * Math.PI * 2;
+    colRidges[x] =
+      Math.sin(u * 9.0) * 0.45 +
+      Math.sin(u * 21.0 + 1.4) * 0.35 +
+      Math.cos(u * 37.0 + 0.5) * 0.2;
+  }
+
+  for (let y = 0; y < h; y++) {
+    const v = (y / h) * Math.PI * 2;
+    const scaleBreak = Math.sin(v * 14.0) * 0.5 + 0.5;
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const warpX = (x + Math.round(Math.sin(v * 3.0) * 2.5) + w) % w;
+      const furrow = colRidges[warpX] + (rand() - 0.5) * 0.32;
+      const isFissure = furrow < -0.22;
+      const plateWarmth = scaleBreak * 0.25 + (rand() - 0.5) * 0.14;
+
+      // Deep charcoal fissure (#1E1510) vs weathered Siberian reddish-umber bark plate (#5A3B28)
+      const baseR = isFissure ? 32 : 76 + plateWarmth * 34;
+      const baseG = isFissure ? 22 : 52 + plateWarmth * 22;
+      const baseB = isFissure ? 17 : 38 + plateWarmth * 14;
+
+      data[idx] = Math.max(16, Math.min(255, Math.round(baseR)));
+      data[idx + 1] = Math.max(12, Math.min(255, Math.round(baseG)));
+      data[idx + 2] = Math.max(10, Math.min(255, Math.round(baseB)));
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 4);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /** Multi-trunk silver birch skeleton (3 graceful leaning white trunks + upper winter branches). */
@@ -185,28 +449,44 @@ function createMultiTrunkBirchSkeletonGeometry(): THREE.BufferGeometry {
     }
   }
 
-  return mergeIndexedGeometries(parts);
+  return mergeGeometries(parts);
 }
 
-/** Airy multi-lobe birch leaf canopy geometry scaled/tinted dynamically across 4 seasons. */
+/** Airy 9-cluster asymmetric birch leaf canopy with smooth indexed lobes, transferred normals & AO. */
 function createBirchCanopyGeometry(): THREE.BufferGeometry {
-  const lobes: ReadonlyArray<readonly [number, number, number, number]> = [
-    [0.0, 6.2, 0.0, 1.45],
-    [0.85, 5.4, 0.55, 1.18],
-    [-0.78, 5.1, 0.48, 1.12],
-    [0.35, 4.6, -0.75, 1.08],
-    [-0.35, 6.9, -0.25, 1.05],
+  const rand = seededRandom(3407);
+  const lobes: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [0.12, 6.45, 0.08, 1.24, 1.26],
+    [1.02, 5.55, 0.62, 1.05, 1.15],
+    [-0.92, 5.25, 0.52, 1.02, 1.12],
+    [0.44, 4.75, -0.88, 0.96, 1.08],
+    [-0.52, 6.95, -0.28, 0.92, 1.24],
+    [0.68, 6.85, -0.45, 0.86, 1.18],
+    [-1.12, 4.25, -0.24, 0.82, 1.02],
+    [0.95, 4.35, -0.32, 0.84, 1.04],
+    [0.05, 7.65, 0.18, 0.72, 1.15],
   ];
 
   const parts: THREE.BufferGeometry[] = [];
-  for (const [x, y, z, r] of lobes) {
-    const ico = new THREE.IcosahedronGeometry(r, 1);
-    ico.scale(1.0, 1.18, 1.0);
-    ico.translate(x, y, z);
-    ico.computeVertexNormals();
-    parts.push(ico);
+  for (const [x, y, z, r, yScale] of lobes) {
+    const sphere = new THREE.SphereGeometry(r, 9, 6);
+    const pos = sphere.attributes.position;
+    const phase = rand() * Math.PI * 2;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pz = pos.getZ(i);
+      const az = Math.atan2(pz, px);
+      const organic = 1.0 + 0.11 * Math.sin(az * 3.0 + phase) + 0.08 * Math.cos(py * 2.5 + phase);
+      pos.setXYZ(i, px * organic, py * yScale * organic, pz * organic);
+    }
+    sphere.computeVertexNormals();
+    sphere.translate(x, y, z);
+    parts.push(sphere);
   }
-  return mergeIndexedGeometries(parts);
+  const merged = mergeGeometries(parts);
+  applyFoliageShadingAttributes(merged, 3.4, 8.6, 2.25, 0.62, 0.45);
+  return merged;
 }
 
 /** Creates a procedural chalk-white silver birch bark texture with dark horizontal lenticel markings. */
@@ -342,16 +622,27 @@ function generateVillageForestPlacements(): {
   return { cedars, birches };
 }
 
+/** Curated Nordic Siberian conifer needle color variations applied per-instance. */
+const CEDAR_INSTANCE_PALETTE = [
+  '#233329',
+  '#1C2B23',
+  '#283A2C',
+  '#1F2D27',
+  '#263529',
+] as const;
+
 /**
- * Instanced Siberian cedars/pines (`#1E2B24` slate-evergreen with organic winter snow boughs)
- * and multi-trunk silver birches transitioning smoothly across all 4 seasons:
- * Winter bare frosty branches -> Spring tender green -> Summer lush canopy -> Autumn October gold.
+ * Instanced sculpted Siberian cedars/pines (8 golden-angle drooping bough whorls,
+ * furrowed bark, vertex AO, and per-instance color variation) and multi-trunk silver
+ * birches with GPU 4×4 Bayer camera-sightline & proximity dissolve so orbiting around
+ * any house is always 100% unobstructed.
  */
 export function SeasonalFoliage() {
   const cedarCrownRef = useRef<THREE.InstancedMesh>(null);
   const cedarTrunkRef = useRef<THREE.InstancedMesh>(null);
   const birchTrunkRef = useRef<THREE.InstancedMesh>(null);
   const birchCanopyRef = useRef<THREE.InstancedMesh>(null);
+  const targetFocusVecRef = useRef(new THREE.Vector3(0, 2.5, -15.5));
 
   const { cedars, birches } = useMemo(() => generateVillageForestPlacements(), []);
 
@@ -363,38 +654,46 @@ export function SeasonalFoliage() {
     const g = createBirchCanopyGeometry();
     const seeds = new Float32Array(birches.length);
     for (let i = 0; i < birches.length; i++) {
-      seeds[i] = birches[i].seed;
+      seeds[i] = birches[i]!.seed;
     }
     g.setAttribute('aTreeSeed', new THREE.InstancedBufferAttribute(seeds, 1));
     return g;
   }, [birches]);
 
+  const cedarBarkTex = useMemo(() => createCedarBarkTexture(), []);
+  const birchBarkTex = useMemo(() => createBirchBarkTexture(), []);
+
   const cedarCrownMat = useMemo(() => {
-    // Noble deep slate-evergreen (#1E2B24) with heavy snow-laden upper bough slopes
     const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#1E2B24'),
-      roughness: 0.82,
+      color: new THREE.Color('#FFFFFF'), // modulated per-instance by CEDAR_INSTANCE_PALETTE + crown vertex AO
+      vertexColors: true,
+      roughness: 0.84,
       metalness: 0.02,
       flatShading: false,
     });
-    return patchSeasonalMaterial(mat, {
+    patchSeasonalMaterial(mat, {
       allowSnow: true,
-      snowStrength: 0.90,
+      snowStrength: 0.78,
       allowWetness: true,
     });
+    return patchCameraTreeOcclusion(mat);
   }, []);
 
-  const cedarTrunkMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#3B2A20'),
-        roughness: 0.9,
-        metalness: 0.0,
-      }),
-    [],
-  );
+  const cedarTrunkMat = useMemo(() => {
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#8E7B6E'),
+      map: cedarBarkTex,
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+    patchSeasonalMaterial(mat, {
+      allowSnow: true,
+      snowStrength: 0.24,
+      allowWetness: true,
+    });
+    return patchCameraTreeOcclusion(mat);
+  }, [cedarBarkTex]);
 
-  const birchBarkTex = useMemo(() => createBirchBarkTexture(), []);
   const birchTrunkMat = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#ECEAE4'),
@@ -402,22 +701,24 @@ export function SeasonalFoliage() {
       roughness: 0.72,
       metalness: 0.0,
     });
-    return patchSeasonalMaterial(mat, {
+    patchSeasonalMaterial(mat, {
       allowSnow: true,
       snowStrength: 0.34,
       allowWetness: true,
     });
+    return patchCameraTreeOcclusion(mat);
   }, [birchBarkTex]);
 
   const birchCanopyMat = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#5E9448'),
-      roughness: 0.76,
+      color: new THREE.Color('#FFFFFF'),
+      vertexColors: true,
+      roughness: 0.78,
       metalness: 0.0,
       alphaTest: 0.35,
     });
 
-    mat.customProgramCacheKey = () => 'kedr-seasonal-birch-canopy-v1';
+    mat.customProgramCacheKey = () => 'kedr-seasonal-birch-canopy-v2';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uLeafDensity = GlobalSeasonalUniforms.uLeafDensity;
       shader.uniforms.uFoliageWarmth = GlobalSeasonalUniforms.uFoliageWarmth;
@@ -471,35 +772,83 @@ export function SeasonalFoliage() {
         vec3 seasonalCol = mix( springGreen, summerLush, summerMix );
         seasonalCol = mix( seasonalCol, autumnGold, autumnMix );
 
-        diffuseColor.rgb = seasonalCol * ( 0.88 + 0.24 * leafHash );
+        // Multiply into diffuseColor.rgb (which already carries crown vertex-AO from #include <color_fragment>)
+        diffuseColor.rgb *= seasonalCol * ( 0.86 + 0.26 * leafHash );
         `,
       );
     };
 
-    return mat;
+    return patchCameraTreeOcclusion(mat);
   }, []);
 
-  // Populate instance transform matrices once at mount
+  // Drive GPU camera-occlusion uniforms every frame with zero React renders & zero CPU tree loops
+  useFrame(({ camera }, delta) => {
+    const dt = Math.min(Math.max(delta, 0), 0.1);
+    const state = useSceneStore.getState();
+
+    GlobalCameraOcclusionUniforms.uCamPos.value.copy(camera.position);
+
+    let targetActive = 0.0;
+    const focusVec = targetFocusVecRef.current;
+
+    if (
+      state.mode === 'HOUSE_EXTERIOR' ||
+      state.mode === 'HOUSE_FLOORPLAN_F1' ||
+      state.mode === 'HOUSE_FLOORPLAN_F2'
+    ) {
+      const plot =
+        STREET_PLOTS.find((p) => p.houseId === state.selectedHouseId) ?? STREET_PLOTS[1]!;
+      focusVec.set(plot.position[0], 2.4, plot.position[2]);
+      targetActive = 1.0;
+    } else if (
+      state.mode === 'CUSTOM_PLOT_BUILDER' ||
+      state.mode === 'CUSTOM_PLOT_FLOORPLAN_F1' ||
+      state.mode === 'CUSTOM_PLOT_FLOORPLAN_F2'
+    ) {
+      const plot4 = STREET_PLOTS[3]!;
+      focusVec.set(plot4.position[0], 2.4, plot4.position[2]);
+      targetActive = 1.0;
+    }
+
+    damp3(GlobalCameraOcclusionUniforms.uFocusPos.value, focusVec, 0.16, dt);
+    damp(GlobalCameraOcclusionUniforms.uFocusActive, 'value', targetActive, 0.18, dt);
+  });
+
+  // Populate instance transform matrices & per-instance organic foliage colors once at mount
   useEffect(() => {
     const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
 
     if (cedarCrownRef.current && cedarTrunkRef.current) {
       for (let i = 0; i < cedars.length; i++) {
-        const t = cedars[i];
+        const t = cedars[i]!;
         dummy.position.set(t.x, 0, t.z);
         dummy.rotation.set(0, t.rotY, 0);
-        dummy.scale.set(t.scale, t.scale * (0.95 + t.seed * 0.15), t.scale);
+        dummy.scale.set(
+          t.scale * (0.94 + t.seed * 0.12),
+          t.scale * (0.94 + t.seed * 0.18),
+          t.scale * (0.94 + (1 - t.seed) * 0.12),
+        );
         dummy.updateMatrix();
         cedarCrownRef.current.setMatrixAt(i, dummy.matrix);
         cedarTrunkRef.current.setMatrixAt(i, dummy.matrix);
+
+        const hex = CEDAR_INSTANCE_PALETTE[i % CEDAR_INSTANCE_PALETTE.length]!;
+        color.set(hex);
+        // Subtle per-tree luminance & warm-pine tint jitter
+        color.offsetHSL((t.seed - 0.5) * 0.025, (t.seed - 0.5) * 0.06, (t.seed - 0.5) * 0.04);
+        cedarCrownRef.current.setColorAt(i, color);
       }
       cedarCrownRef.current.instanceMatrix.needsUpdate = true;
       cedarTrunkRef.current.instanceMatrix.needsUpdate = true;
+      if (cedarCrownRef.current.instanceColor) {
+        cedarCrownRef.current.instanceColor.needsUpdate = true;
+      }
     }
 
     if (birchTrunkRef.current && birchCanopyRef.current) {
       for (let i = 0; i < birches.length; i++) {
-        const b = birches[i];
+        const b = birches[i]!;
         dummy.position.set(b.x, 0, b.z);
         dummy.rotation.set(0, b.rotY, 0);
         dummy.scale.setScalar(b.scale);
@@ -518,6 +867,7 @@ export function SeasonalFoliage() {
       cedarTrunkGeo.dispose();
       birchTrunkGeo.dispose();
       birchCanopyGeo.dispose();
+      cedarBarkTex.dispose();
       cedarCrownMat.dispose();
       cedarTrunkMat.dispose();
       birchBarkTex.dispose();
@@ -529,6 +879,7 @@ export function SeasonalFoliage() {
     cedarTrunkGeo,
     birchTrunkGeo,
     birchCanopyGeo,
+    cedarBarkTex,
     cedarCrownMat,
     cedarTrunkMat,
     birchBarkTex,
@@ -538,16 +889,18 @@ export function SeasonalFoliage() {
 
   return (
     <group name="kedr-seasonal-foliage">
-      {/* Mature Siberian Cedars & Taiga Pines (2 draw calls total) */}
+      {/* Mature Siberian Cedars & Taiga Pines (2 draw calls total; frustumCulled=false prevents origin-sphere popping) */}
       <instancedMesh
         ref={cedarTrunkRef}
         args={[cedarTrunkGeo, cedarTrunkMat, cedars.length]}
+        frustumCulled={false}
         castShadow
         receiveShadow
       />
       <instancedMesh
         ref={cedarCrownRef}
         args={[cedarCrownGeo, cedarCrownMat, cedars.length]}
+        frustumCulled={false}
         castShadow
         receiveShadow
       />
@@ -556,12 +909,14 @@ export function SeasonalFoliage() {
       <instancedMesh
         ref={birchTrunkRef}
         args={[birchTrunkGeo, birchTrunkMat, birches.length]}
+        frustumCulled={false}
         castShadow
         receiveShadow
       />
       <instancedMesh
         ref={birchCanopyRef}
         args={[birchCanopyGeo, birchCanopyMat, birches.length]}
+        frustumCulled={false}
         castShadow
         receiveShadow
       />
