@@ -259,6 +259,26 @@ function createGroundCalloutTexture(text: string, accentHex: string): THREE.Text
   return tex;
 }
 
+const SIGN_GLOW_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+}
+`;
+
+const SIGN_GLOW_FRAGMENT = /* glsl */ `
+uniform float uInteriorGlow;
+varying vec2 vUv;
+void main() {
+  float r = length( ( vUv - 0.5 ) * 2.0 );
+  if ( r > 1.0 ) discard;
+  float alpha = pow( 1.0 - r, 2.2 ) * 0.46 * clamp( uInteriorGlow, 0.2, 1.0 );
+  if ( alpha < 0.005 ) discard;
+  gl_FragColor = vec4( vec3( 0.95, 0.65, 0.30 ), alpha );
+}
+`;
+
 const LASER_GRID_VERTEX = /* glsl */ `
 varying vec2 vLocalXZ;
 void main() {
@@ -458,6 +478,13 @@ export function PlotFourGeodesyCanvas() {
     [],
   );
 
+  const signGlowUniforms = useMemo(
+    () => ({
+      uInteriorGlow: GlobalSeasonalUniforms.uInteriorGlow,
+    }),
+    [],
+  );
+
   const laserBeamLoopRef = useRef<THREE.MeshBasicMaterial>(null);
 
   useFrame((_, delta) => {
@@ -526,11 +553,11 @@ export function PlotFourGeodesyCanvas() {
 
   const boundaryPoints = useMemo<ReadonlyArray<readonly [number, number, number]>>(
     () => [
-      [-lotHalfW, 0.05, lotNorthZ],
-      [lotHalfW, 0.05, lotNorthZ],
-      [lotHalfW, 0.05, lotSouthZ],
-      [-lotHalfW, 0.05, lotSouthZ],
-      [-lotHalfW, 0.05, lotNorthZ],
+      [-lotHalfW, 0.062, lotNorthZ],
+      [lotHalfW, 0.062, lotNorthZ],
+      [lotHalfW, 0.062, lotSouthZ],
+      [-lotHalfW, 0.062, lotSouthZ],
+      [-lotHalfW, 0.062, lotNorthZ],
     ],
     [lotHalfW, lotNorthZ, lotSouthZ],
   );
@@ -541,11 +568,11 @@ export function PlotFourGeodesyCanvas() {
 
   const snipRedLinePoints = useMemo<ReadonlyArray<readonly [number, number, number]>>(
     () => [
-      [-snipHalfW, 0.055, snipNorthZ],
-      [snipHalfW, 0.055, snipNorthZ],
-      [snipHalfW, 0.055, snipSouthZ],
-      [-snipHalfW, 0.055, snipSouthZ],
-      [-snipHalfW, 0.055, snipNorthZ],
+      [-snipHalfW, 0.068, snipNorthZ],
+      [snipHalfW, 0.068, snipNorthZ],
+      [snipHalfW, 0.068, snipSouthZ],
+      [-snipHalfW, 0.068, snipSouthZ],
+      [-snipHalfW, 0.068, snipNorthZ],
     ],
     [snipHalfW, snipNorthZ, snipSouthZ],
   );
@@ -578,13 +605,13 @@ export function PlotFourGeodesyCanvas() {
       {isStreetOverview && (
         <mesh
           rotation={[-Math.PI / 2, 0, 0]}
-          position={[PLOT_FOUR_ORIGIN_X, 0.02, PLOT_FOUR_ORIGIN_Z]}
+          position={[PLOT_FOUR_ORIGIN_X, 0.044, PLOT_FOUR_ORIGIN_Z]}
           onPointerOver={handlePointerOver}
           onPointerOut={handlePointerOut}
           onClick={handleClickToBuild}
         >
           <planeGeometry args={[24, 24]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false} />
         </mesh>
       )}
 
@@ -640,12 +667,25 @@ export function PlotFourGeodesyCanvas() {
           />
         </mesh>
 
-        {/* Warm 2700K LED grazing light bar under sign canopy */}
+        {/* Warm 2700K LED grazing light bar under sign canopy + snow amber glow decal (zero PointLight overhead) */}
         <mesh position={[0, 1.87, 0.09]}>
           <boxGeometry args={[2.16, 0.025, 0.03]} />
           <meshBasicMaterial color="#FFDCA6" />
         </mesh>
-        <pointLight position={[0, 1.75, 0.45]} color="#EDA958" intensity={1.65} distance={6.5} decay={1.8} />
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.028, 0.2]} renderOrder={4}>
+          <planeGeometry args={[4.4, 3.2]} />
+          <shaderMaterial
+            vertexShader={SIGN_GLOW_VERTEX}
+            fragmentShader={SIGN_GLOW_FRAGMENT}
+            uniforms={signGlowUniforms}
+            transparent
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-4}
+            polygonOffsetUnits={-4}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
       </group>
 
       {/* =====================================================================
@@ -653,8 +693,8 @@ export function PlotFourGeodesyCanvas() {
              4 survey stakes + breathing #EDA958 laser level + grid axes А–Г / 1–4
          ===================================================================== */}
       <group position={[PLOT_FOUR_ORIGIN_X, 0, PLOT_FOUR_ORIGIN_Z]}>
-        {/* Projected #EDA958 Laser Architectural Grid on Snow */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.032, 0]} renderOrder={8}>
+        {/* Projected #EDA958 Laser Architectural Grid on Snow (Layer 5: Y = 0.042, polygonOffset) */}
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.042, 0]} renderOrder={8}>
           <planeGeometry args={[28, 28]} />
           <shaderMaterial
             vertexShader={LASER_GRID_VERTEX}
@@ -662,6 +702,9 @@ export function PlotFourGeodesyCanvas() {
             uniforms={laserGridUniforms}
             transparent
             depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-5}
+            polygonOffsetUnits={-5}
             blending={THREE.AdditiveBlending}
           />
         </mesh>
@@ -717,11 +760,18 @@ export function PlotFourGeodesyCanvas() {
           <mesh
             key={idx}
             rotation={[-Math.PI / 2, 0, Math.PI]}
-            position={[bx, 0.038, bz]}
+            position={[bx, 0.048, bz]}
             renderOrder={9}
           >
             <planeGeometry args={[0.62, 0.62]} />
-            <meshBasicMaterial map={tex} transparent depthWrite={false} />
+            <meshBasicMaterial
+              map={tex}
+              transparent
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-6}
+              polygonOffsetUnits={-6}
+            />
           </mesh>
         ))}
       </group>
@@ -782,32 +832,53 @@ export function PlotFourGeodesyCanvas() {
             opacity={0.92}
           />
 
-          {/* Ground Callout Plaques (oriented for camera looking South toward Plot #4) */}
+          {/* Ground Callout Plaques (oriented for camera looking South toward Plot #4, Y = 0.054 + polygonOffset) */}
           <mesh
             rotation={[-Math.PI / 2, 0, Math.PI]}
-            position={[0, 0.042, lotNorthZ + 0.65]}
+            position={[0, 0.054, lotNorthZ + 0.65]}
             renderOrder={10}
           >
             <planeGeometry args={[6.8, 1.02]} />
-            <meshBasicMaterial map={sotkasLabelTex} transparent depthWrite={false} />
+            <meshBasicMaterial
+              map={sotkasLabelTex}
+              transparent
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-7}
+              polygonOffsetUnits={-7}
+            />
           </mesh>
 
           <mesh
             rotation={[-Math.PI / 2, 0, Math.PI]}
-            position={[0, 0.042, snipNorthZ - 0.62]}
+            position={[0, 0.054, snipNorthZ - 0.62]}
             renderOrder={10}
           >
             <planeGeometry args={[6.2, 0.92]} />
-            <meshBasicMaterial map={snipStreetTex} transparent depthWrite={false} />
+            <meshBasicMaterial
+              map={snipStreetTex}
+              transparent
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-7}
+              polygonOffsetUnits={-7}
+            />
           </mesh>
 
           <mesh
             rotation={[-Math.PI / 2, 0, Math.PI / 2]}
-            position={[-snipHalfW + 0.55, 0.042, PLOT_FOUR_ORIGIN_Z]}
+            position={[-snipHalfW + 0.55, 0.054, PLOT_FOUR_ORIGIN_Z]}
             renderOrder={10}
           >
             <planeGeometry args={[5.4, 0.82]} />
-            <meshBasicMaterial map={snipSideTex} transparent depthWrite={false} />
+            <meshBasicMaterial
+              map={snipSideTex}
+              transparent
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-7}
+              polygonOffsetUnits={-7}
+            />
           </mesh>
         </group>
       )}

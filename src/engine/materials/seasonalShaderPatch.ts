@@ -31,6 +31,23 @@ export const GlobalSeasonalUniforms: GlobalSeasonalUniformMap = {
 /** Alias matching `docs/TECHNICAL_ARCHITECTURE.md` Section 5. */
 export const GlobalAtmosphereUniforms = GlobalSeasonalUniforms;
 
+/**
+ * Shared live GPU camera-occlusion uniforms driving zero-CPU-cost 4×4 Bayer dithered
+ * tree dissolve whenever perimeter conifers or birches pass between the camera and
+ * the active inspected house / Plot #4.
+ */
+export interface GlobalCameraOcclusionUniformMap {
+  readonly uCamPos: { value: THREE.Vector3 };
+  readonly uFocusPos: { value: THREE.Vector3 };
+  readonly uFocusActive: { value: number };
+}
+
+export const GlobalCameraOcclusionUniforms: GlobalCameraOcclusionUniformMap = {
+  uCamPos: { value: new THREE.Vector3(-11.5, 12.6, 31.5) },
+  uFocusPos: { value: new THREE.Vector3(0, 2.5, -15.5) },
+  uFocusActive: { value: 0.0 },
+};
+
 interface SeasonalTargets {
   readonly snowAmount: number;
   readonly wetness: number;
@@ -175,6 +192,8 @@ export interface PatchSeasonalMaterialOptions {
   readonly allowWetness?: boolean;
   /** Enables the golden "Wave of Craftsmanship" upward scan line on timber walls. */
   readonly allowScannerWave?: boolean;
+  /** Enables organic seasonal meadow grass tint shifting (Spring moss -> Summer turf -> Autumn russet). */
+  readonly allowSeasonalGrassTint?: boolean;
 }
 
 interface SeasonalMaterialUserData {
@@ -183,6 +202,7 @@ interface SeasonalMaterialUserData {
   __kedrAllowSnowUniform?: { value: number };
   __kedrAllowWetnessUniform?: { value: number };
   __kedrAllowScannerUniform?: { value: number };
+  __kedrAllowGrassTintUniform?: { value: number };
 }
 
 const SEASONAL_VERTEX_HEADER = /* glsl */ `
@@ -207,6 +227,7 @@ vKedrWorldNormal = normalize( mat3( modelMatrix ) * kedrObjNormal );
 const SEASONAL_FRAGMENT_HEADER = /* glsl */ `
 uniform float uSnowAmount;
 uniform float uWetness;
+uniform float uFoliageWarmth;
 uniform float uTime;
 uniform float uInteriorGlow;
 uniform float uScannerWaveY;
@@ -214,6 +235,7 @@ uniform float uKedrSnowStrength;
 uniform float uKedrAllowSnow;
 uniform float uKedrAllowWetness;
 uniform float uKedrAllowScanner;
+uniform float uKedrAllowGrassTint;
 
 varying vec3 vKedrWorldPos;
 varying vec3 vKedrWorldNormal;
@@ -280,6 +302,7 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
   const snowStrength = options.snowStrength ?? 0.88;
   const allowWetness = options.allowWetness ?? true;
   const allowScannerWave = options.allowScannerWave ?? false;
+  const allowSeasonalGrassTint = options.allowSeasonalGrassTint ?? false;
 
   const userData = material.userData as SeasonalMaterialUserData;
   if (userData.__kedrSeasonalPatched) {
@@ -295,6 +318,9 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
     if (userData.__kedrAllowScannerUniform) {
       userData.__kedrAllowScannerUniform.value = allowScannerWave ? 1 : 0;
     }
+    if (userData.__kedrAllowGrassTintUniform) {
+      userData.__kedrAllowGrassTintUniform.value = allowSeasonalGrassTint ? 1 : 0;
+    }
     return material;
   }
 
@@ -302,19 +328,21 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
   const uKedrAllowSnow = { value: allowSnow ? 1 : 0 };
   const uKedrAllowWetness = { value: allowWetness ? 1 : 0 };
   const uKedrAllowScanner = { value: allowScannerWave ? 1 : 0 };
+  const uKedrAllowGrassTint = { value: allowSeasonalGrassTint ? 1 : 0 };
 
   userData.__kedrSeasonalPatched = true;
   userData.__kedrSnowStrengthUniform = uKedrSnowStrength;
   userData.__kedrAllowSnowUniform = uKedrAllowSnow;
   userData.__kedrAllowWetnessUniform = uKedrAllowWetness;
   userData.__kedrAllowScannerUniform = uKedrAllowScanner;
+  userData.__kedrAllowGrassTintUniform = uKedrAllowGrassTint;
 
   const prevOnBeforeCompile = material.onBeforeCompile;
   const prevCacheKey = material.customProgramCacheKey
     ? material.customProgramCacheKey.bind(material)
     : null;
 
-  const patchKeySuffix = `|kedr-season-v1:${allowSnow ? 1 : 0}:${allowWetness ? 1 : 0}:${allowScannerWave ? 1 : 0}`;
+  const patchKeySuffix = `|kedr-season-v2:${allowSnow ? 1 : 0}:${allowWetness ? 1 : 0}:${allowScannerWave ? 1 : 0}:${allowSeasonalGrassTint ? 1 : 0}`;
   material.customProgramCacheKey = function customSeasonalCacheKey(): string {
     const base = prevCacheKey ? prevCacheKey() : '';
     return `${base}${patchKeySuffix}`;
@@ -331,6 +359,7 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
     // Bind global and per-material seasonal uniforms
     shader.uniforms.uSnowAmount = GlobalSeasonalUniforms.uSnowAmount;
     shader.uniforms.uWetness = GlobalSeasonalUniforms.uWetness;
+    shader.uniforms.uFoliageWarmth = GlobalSeasonalUniforms.uFoliageWarmth;
     shader.uniforms.uTime = GlobalSeasonalUniforms.uTime;
     shader.uniforms.uInteriorGlow = GlobalSeasonalUniforms.uInteriorGlow;
     shader.uniforms.uScannerWaveY = GlobalSeasonalUniforms.uScannerWaveY;
@@ -338,6 +367,7 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
     shader.uniforms.uKedrAllowSnow = uKedrAllowSnow;
     shader.uniforms.uKedrAllowWetness = uKedrAllowWetness;
     shader.uniforms.uKedrAllowScanner = uKedrAllowScanner;
+    shader.uniforms.uKedrAllowGrassTint = uKedrAllowGrassTint;
 
     if (
       shader.vertexShader.includes('#include <project_vertex>') &&
@@ -363,20 +393,36 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
         float kedrSnowMask = kedrComputeSnowMask( vKedrWorldPos, vKedrWorldNormal );
         float kedrWetMask = uKedrAllowWetness * uWetness * ( 1.0 - kedrSnowMask );
 
+        if ( uKedrAllowGrassTint > 0.5 && kedrSnowMask < 0.99 ) {
+          // Large-scale organic meadow/moss variation eliminates visible tiling across 210m ground
+          float macroVar = kedrFbm2D( vKedrWorldPos.xz * 0.065 );
+          float detailVar = kedrNoise2D( vKedrWorldPos.xz * 0.24 );
+          vec3 mossTone = vec3( 0.84, 0.96, 0.82 );
+          vec3 dryTurfTone = vec3( 1.08, 1.02, 0.84 );
+          diffuseColor.rgb *= mix( mossTone, dryTurfTone, clamp( macroVar * 0.72 + detailVar * 0.28, 0.0, 1.0 ) );
+
+          // Autumn russet/ochre meadow & fallen golden leaf dapple
+          float autumnBlend = smoothstep( 0.28, 0.95, uFoliageWarmth );
+          if ( autumnBlend > 0.005 ) {
+            vec3 russetMeadow = diffuseColor.rgb * vec3( 1.24, 0.88, 0.54 ) + vec3( 0.045, 0.028, 0.008 ) * detailVar;
+            diffuseColor.rgb = mix( diffuseColor.rgb, russetMeadow, autumnBlend * 0.78 );
+          }
+        }
+
         if ( kedrWetMask > 0.001 ) {
           diffuseColor.rgb *= mix( 1.0, 0.74, kedrWetMask );
         }
 
         if ( kedrSnowMask > 0.001 ) {
           float kedrUp = clamp( normalize( vKedrWorldNormal ).y, 0.0, 1.0 );
-          float kedrMicroDrift = kedrNoise2D( vKedrWorldPos.xz * 3.6 );
+          float kedrMicroDrift = kedrFbm2D( vKedrWorldPos.xz * 0.16 ) * 0.55 + kedrNoise2D( vKedrWorldPos.xz * 3.4 ) * 0.45;
           // Cool twilight snow shadow undertone (#1A2636) blending into fresh crisp powder (#EEF3FA)
           vec3 kedrBlueHourShadow = vec3( 0.102, 0.149, 0.212 );
           vec3 kedrFreshPowder = vec3( 0.92, 0.95, 0.985 );
           vec3 kedrSnowAlbedo = mix(
             kedrBlueHourShadow,
             kedrFreshPowder,
-            clamp( 0.76 + 0.18 * kedrUp + 0.08 * kedrMicroDrift, 0.0, 1.0 )
+            clamp( 0.74 + 0.18 * kedrUp + 0.10 * kedrMicroDrift, 0.0, 1.0 )
           );
           diffuseColor.rgb = mix( diffuseColor.rgb, kedrSnowAlbedo, kedrSnowMask );
         }`,
@@ -434,6 +480,131 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
       }
 
       shader.fragmentShader = frag;
+    }
+  };
+
+  material.needsUpdate = true;
+  return material;
+}
+
+const TREE_OCCLUSION_VERTEX_HEADER = /* glsl */ `
+uniform vec3 uCamPos;
+uniform vec3 uFocusPos;
+uniform float uFocusActive;
+varying float vKedrTreeVis;
+`;
+
+const TREE_OCCLUSION_VERTEX_BODY = /* glsl */ `
+{
+  vec3 kedrInstOrigin = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+  #ifdef USE_INSTANCING
+    kedrInstOrigin = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+  #endif
+
+  vec2 kedrTreeXZ = kedrInstOrigin.xz;
+  vec2 kedrCamXZ = uCamPos.xz;
+  vec2 kedrFocusXZ = uFocusPos.xz;
+
+  // 1. Camera proximity clearance (dissolves any tree intruding near camera lens in all modes)
+  float kedrDCam = length( kedrTreeXZ - kedrCamXZ );
+  float kedrProxOuter = mix( 7.6, 9.5, uFocusActive );
+  float kedrProxInner = mix( 3.2, 4.4, uFocusActive );
+  float kedrProxBlock = 1.0 - smoothstep( kedrProxInner, kedrProxOuter, kedrDCam );
+
+  // 2. Camera-to-focus sightline capsule dissolve (t in [-0.08, 0.92], radius ~8.2m)
+  vec2 kedrSeg = kedrFocusXZ - kedrCamXZ;
+  float kedrSegLen = max( length( kedrSeg ), 0.001 );
+  vec2 kedrSegDir = kedrSeg / kedrSegLen;
+  vec2 kedrToTree = kedrTreeXZ - kedrCamXZ;
+  float kedrProj = dot( kedrToTree, kedrSegDir );
+  float kedrT = kedrProj / kedrSegLen;
+
+  float kedrAlongMask = smoothstep( -0.14, 0.02, kedrT ) * ( 1.0 - smoothstep( 0.78, 0.94, kedrT ) );
+  float kedrClampedProj = clamp( kedrProj, -kedrSegLen * 0.08, kedrSegLen * 0.92 );
+  float kedrPerpDist = length( kedrToTree - kedrSegDir * kedrClampedProj );
+  float kedrRayBlock = kedrAlongMask * ( 1.0 - smoothstep( 4.6, 8.4, kedrPerpDist ) ) * uFocusActive;
+
+  vKedrTreeVis = clamp( 1.0 - max( kedrProxBlock, kedrRayBlock ), 0.0, 1.0 );
+
+  // Collapse fully dissolved trees cleanly at vertex stage for zero fragment overdraw
+  if ( vKedrTreeVis < 0.12 ) {
+    transformed *= 0.0;
+  }
+}
+`;
+
+const TREE_OCCLUSION_FRAGMENT_HEADER = /* glsl */ `
+varying float vKedrTreeVis;
+
+float kedrBayer4x4( vec2 fragCoord ) {
+  vec2 cell = floor( mod( fragCoord, 4.0 ) );
+  float x1 = floor( cell.x * 0.5 );
+  float x0 = cell.x - 2.0 * x1;
+  float y1 = floor( cell.y * 0.5 );
+  float y0 = cell.y - 2.0 * y1;
+  float bLow = 2.0 * abs( x0 - y0 ) + y0;
+  float bHigh = 2.0 * abs( x1 - y1 ) + y1;
+  return ( 4.0 * bLow + bHigh + 0.5 ) / 16.0;
+}
+`;
+
+/**
+ * Patches instanced tree materials (trunks & crowns) with GPU-only camera-proximity and
+ * sightline-capsule 4×4 Bayer ordered dithered dissolve. Zero alpha-sort artifacts,
+ * zero per-frame CPU tree iteration, and composable with `patchSeasonalMaterial`.
+ */
+export function patchCameraTreeOcclusion<T extends THREE.Material>(material: T): T {
+  const userData = material.userData as { __kedrTreeOccPatched?: boolean };
+  if (userData.__kedrTreeOccPatched) {
+    return material;
+  }
+  userData.__kedrTreeOccPatched = true;
+
+  const prevOnBeforeCompile = material.onBeforeCompile;
+  const prevCacheKey = material.customProgramCacheKey
+    ? material.customProgramCacheKey.bind(material)
+    : null;
+
+  material.customProgramCacheKey = function treeOccCacheKey(): string {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return `${base}|kedr-tree-occ-v1`;
+  };
+
+  material.onBeforeCompile = function treeOccOnBeforeCompile(
+    shader: THREE.WebGLProgramParametersWithUniforms,
+    renderer: THREE.WebGLRenderer,
+  ): void {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile.call(material, shader, renderer);
+    }
+
+    shader.uniforms.uCamPos = GlobalCameraOcclusionUniforms.uCamPos;
+    shader.uniforms.uFocusPos = GlobalCameraOcclusionUniforms.uFocusPos;
+    shader.uniforms.uFocusActive = GlobalCameraOcclusionUniforms.uFocusActive;
+
+    if (
+      shader.vertexShader.includes('#include <project_vertex>') &&
+      !shader.vertexShader.includes('vKedrTreeVis')
+    ) {
+      shader.vertexShader = `${TREE_OCCLUSION_VERTEX_HEADER}\n${shader.vertexShader}`.replace(
+        '#include <project_vertex>',
+        `${TREE_OCCLUSION_VERTEX_BODY}\n#include <project_vertex>`,
+      );
+    }
+
+    if (
+      shader.fragmentShader.includes('#include <clipping_planes_fragment>') &&
+      !shader.fragmentShader.includes('kedrBayer4x4')
+    ) {
+      shader.fragmentShader = `${TREE_OCCLUSION_FRAGMENT_HEADER}\n${shader.fragmentShader}`.replace(
+        '#include <clipping_planes_fragment>',
+        /* glsl */ `#include <clipping_planes_fragment>
+        if ( vKedrTreeVis < 0.995 ) {
+          if ( vKedrTreeVis < 0.12 || vKedrTreeVis < kedrBayer4x4( gl_FragCoord.xy ) ) {
+            discard;
+          }
+        }`,
+      );
     }
   };
 

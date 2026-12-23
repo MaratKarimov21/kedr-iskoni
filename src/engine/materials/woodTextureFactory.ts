@@ -91,6 +91,7 @@ let cobblestoneCache: SurfacePbrTextureSet | null = null;
 let oakFloorCache: SurfacePbrTextureSet | null = null;
 let tileFloorCache: SurfacePbrTextureSet | null = null;
 let larchDeckCache: SurfacePbrTextureSet | null = null;
+let terrainGroundCache: SurfacePbrTextureSet | null = null;
 
 type Canvas2DContextLike = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -774,4 +775,99 @@ export function getFloorSurfaceTextures(kind: 'oak' | 'tile' | 'deck'): SurfaceP
   else larchDeckCache = set;
 
   return set;
+}
+
+/**
+ * Synthesizes a 1024×1024 seamless procedural Taiga Meadow / Moss / Pine-Needle & Micro-Snow
+ * PBR texture bundle (`repeat(28, 28)`) for the «Кедровый квартал» landscape ground.
+ *
+ * Provides lush organic moss/grass/needle micro-detail across Spring, Summer & Autumn,
+ * while its soft wind-swept heightfield normal map creates realistic snow-drift relief in Winter.
+ */
+export function getTerrainGroundTextures(): SurfacePbrTextureSet {
+  if (terrainGroundCache) {
+    return terrainGroundCache;
+  }
+
+  const size = resolveWoodResolution();
+  const macroNoise = buildPeriodicNoiseField(size, 6, 6, 1103);
+  const midNoise = buildPeriodicNoiseField(size, 18, 18, 1129);
+  const tuftNoise = buildPeriodicNoiseField(size, 56, 56, 1151);
+  const fineNoise = buildPeriodicNoiseField(size, 128, 64, 1181);
+
+  const count = size * size;
+  const albedo = new Uint8ClampedArray(count * 4);
+  const rough = new Uint8ClampedArray(count * 4);
+  const height = new Float32Array(count);
+
+  const invSize = 1 / size;
+  const twoPi = Math.PI * 2;
+
+  for (let y = 0; y < size; y++) {
+    const v = y * invSize;
+    const row = y * size;
+
+    for (let x = 0; x < size; x++) {
+      const u = x * invSize;
+      const i = row + x;
+
+      const nMacro = macroNoise[i];
+      const nMid = midNoise[i];
+      const nTuft = tuftNoise[i];
+      const nFine = fineNoise[i];
+
+      // Broad organic Nordic moss vs meadow turf zones
+      const meadowPatch = Math.min(1, Math.max(0, nMacro * 0.62 + nMid * 0.38));
+      // Fallen taiga pine-needle / forest humus dapple pockets
+      const needlePocket = Math.max(0, 1 - Math.abs(nMid - 0.24) * 5.2) * (0.4 + 0.6 * nTuft);
+      // Fine grass-blade & moss-tuft tonal micro-variation
+      const bladeTone = (nTuft - 0.5) * 0.18 + (nFine - 0.5) * 0.12;
+
+      // Curated Nordic Siberian meadow palette (muted boreal olive/moss/pine — never flat plastic green)
+      // Deep damp taiga moss (#2F3F29) -> natural sunlit fescue grass (#4D5E3A)
+      let r = 47 + (78 - 47) * meadowPatch;
+      let g = 63 + (95 - 63) * meadowPatch;
+      let b = 41 + (58 - 41) * meadowPatch;
+
+      // Blend warm fallen pine-needle litter & peat humus (#4C402D)
+      const needleMix = Math.min(0.65, needlePocket * 0.72);
+      r = r * (1 - needleMix) + 78 * needleMix;
+      g = g * (1 - needleMix) + 65 * needleMix;
+      b = b * (1 - needleMix) + 46 * needleMix;
+
+      // Apply organic blade highlights & micro-shadow crevices
+      const shade = 1 + bladeTone;
+      const p4 = i * 4;
+      albedo[p4] = clampByte(r * shade);
+      albedo[p4 + 1] = clampByte(g * shade);
+      albedo[p4 + 2] = clampByte(b * shade);
+      albedo[p4 + 3] = 255;
+
+      // Dual-purpose relief heightfield: gentle wind-swept snow-drift ripples + grass/moss micro-tufts
+      const windDrift =
+        Math.sin((u * 2.0 + v * 1.0) * twoPi + (nMacro - 0.5) * 3.4) * 0.24 +
+        Math.sin((u * 4.0 - v * 2.0) * twoPi + (nMid - 0.5) * 2.2) * 0.10;
+      const h = Math.min(
+        1,
+        Math.max(0, 0.5 + windDrift + (nMid - 0.5) * 0.22 + (nTuft - 0.5) * 0.20 + (nFine - 0.5) * 0.12),
+      );
+      height[i] = h;
+
+      // Matte natural ground roughness (0.78..0.96) with slightly smoother damp moss pockets
+      const rVal = 0.88 - meadowPatch * 0.06 + needleMix * 0.07 + (nFine - 0.5) * 0.08;
+      const rb = clampByte(Math.min(0.97, Math.max(0.74, rVal)) * 255);
+      rough[p4] = rb;
+      rough[p4 + 1] = rb;
+      rough[p4 + 2] = rb;
+      rough[p4 + 3] = 255;
+    }
+  }
+
+  const normalRgba = heightFieldToNormalRgba(height, size, 3.6);
+  terrainGroundCache = {
+    map: createTextureFromRgbaBuffer(albedo, size, size, true, 28, 28),
+    normalMap: createTextureFromRgbaBuffer(normalRgba, size, size, false, 28, 28),
+    roughnessMap: createTextureFromRgbaBuffer(rough, size, size, false, 28, 28),
+  };
+  return terrainGroundCache;
 }

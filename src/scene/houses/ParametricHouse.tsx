@@ -14,6 +14,7 @@ import type {
 import { playWoodClickSound } from '../../engine/audio';
 import { compileHouseGeometry, pointInPolygonXZ } from '../../engine/geometry';
 import {
+  GlobalSeasonalUniforms,
   defaultHouseMaterialProvider,
   triggerCraftsmanshipScannerWave,
 } from '../../engine/materials';
@@ -175,6 +176,7 @@ export function ParametricHouse({
 }: ParametricHouseProps) {
   const hostGroupRef = useRef<THREE.Group>(null);
   const compiledRef = useRef<CompiledHouseAssembly | null>(null);
+  const interiorPointLightsRef = useRef<THREE.PointLight[]>([]);
   const onCompiledChangeRef = useRef(onCompiledChange);
   onCompiledChangeRef.current = onCompiledChange;
 
@@ -230,12 +232,23 @@ export function ParametricHouse({
       child.visible = y <= CUTAWAY_HIDE_THRESHOLD_Y;
     }
 
+    // Collect & immediately cull interior PointLights so non-selected houses never add GPU lighting cost
+    const pointLights: THREE.PointLight[] = [];
+    for (const child of compiled.interiorLights.children) {
+      if (child instanceof THREE.PointLight) {
+        child.visible = false;
+        pointLights.push(child);
+      }
+    }
+    interiorPointLightsRef.current = pointLights;
+
     host.add(compiled.root);
     compiledRef.current = compiled;
     onCompiledChangeRef.current?.(compiled);
 
     return () => {
       host.remove(compiled.root);
+      interiorPointLightsRef.current = [];
       if (compiledRef.current === compiled) {
         compiledRef.current = null;
       }
@@ -345,10 +358,69 @@ export function ParametricHouse({
       compiled.floor1SectionCaps.visible = false;
     }
 
-    // Hide emissive ceiling lamp discs in top-down floorplan cutaway while keeping warm PointLights active
+    // Keep interiorLights group visible so constant NUM_POINT_LIGHTS=2 never triggers shader recompiles;
+    // hide emissive ceiling lamp discs during cutaway or before Plot #4 walls enclose (stage >= 3.2).
+    const state = useSceneStore.getState();
+    const isAssemblyLit =
+      assemblyDriver !== 'external' || compiled.assemblyUniform.value >= 3.2;
+    compiled.interiorLights.visible = true;
+
     const ceilingFixtures = compiled.interiorLights.getObjectByName('interior_ceiling_fixtures');
     if (ceilingFixtures) {
-      ceilingFixtures.visible = effectiveCutaway === 'EXTERIOR';
+      ceilingFixtures.visible = effectiveCutaway === 'EXTERIOR' && isAssemblyLit;
+    }
+
+    // Smart Interior Light Culling with constant NUM_POINT_LIGHTS=2 invariant across all modes:
+    // Non-selected houses disable all PointLights; the focused house enables exactly 2 priority PointLights
+    // (1 on low quality), scaling intensity smoothly to 0 before Plot #4 walls enclose (zero shader recompiles!).
+    const isFocusedHouse =
+      assemblyDriver === 'external'
+        ? state.mode === 'CUSTOM_PLOT_BUILDER' ||
+          state.mode === 'CUSTOM_PLOT_FLOORPLAN_F1' ||
+          state.mode === 'CUSTOM_PLOT_FLOORPLAN_F2' ||
+          (state.mode === 'HOUSE_POV' && state.selectedHouseId === null)
+        : state.mode !== 'STREET_OVERVIEW' && state.selectedHouseId === blueprint.id;
+
+    const lights = interiorPointLightsRef.current;
+    if (lights.length > 0) {
+      if (!isFocusedHouse) {
+        for (let i = 0; i < lights.length; i++) {
+          lights[i]!.visible = false;
+        }
+      } else {
+        const isInteriorInspect =
+          effectiveCutaway !== 'EXTERIOR' || state.mode === 'HOUSE_POV';
+        const maxActiveLights = state.qualityTier === 'low' ? 1 : 2;
+        const glowFactor = !isAssemblyLit
+          ? 0
+          : isInteriorInspect
+            ? 0.96
+            : 0.34 + 0.80 * GlobalSeasonalUniforms.uInteriorGlow.value;
+
+        // First pass: prioritize lights on the active floor during floorplan/POV inspection
+        let enabledCount = 0;
+        for (let pass = 0; pass < 2; pass++) {
+          for (let i = 0; i < lights.length; i++) {
+            const light = lights[i]!;
+            const onPreferredFloor =
+              !isInteriorInspect || light.userData.floorLevel === state.activeFloorView;
+            if ((pass === 0 && !onPreferredFloor) || (pass === 1 && onPreferredFloor)) {
+              continue;
+            }
+            if (enabledCount < maxActiveLights) {
+              const baseIntensity =
+                typeof light.userData.baseIntensity === 'number'
+                  ? light.userData.baseIntensity
+                  : 2.6;
+              light.visible = true;
+              light.intensity = baseIntensity * glowFactor;
+              enabledCount++;
+            } else {
+              light.visible = false;
+            }
+          }
+        }
+      }
     }
   });
 

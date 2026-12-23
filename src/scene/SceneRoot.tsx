@@ -1,7 +1,7 @@
 import { PerformanceMonitor } from '@react-three/drei';
 import type { PerformanceMonitorApi } from '@react-three/drei';
-import { Canvas } from '@react-three/fiber';
-import { Suspense, useCallback, useMemo } from 'react';
+import { Canvas, useThree } from '@react-three/fiber';
+import { Suspense, useCallback, useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import type { QualityTier } from '../contracts';
 import { useSceneStore } from '../store';
@@ -13,12 +13,61 @@ import { ShowcaseStreetHouses, SunInsolationCompass3D } from './houses';
 function resolveDprRange(tier: QualityTier): [number, number] {
   switch (tier) {
     case 'high':
-      return [1, 2];
-    case 'medium':
       return [1, 1.5];
+    case 'medium':
+      return [1, 1.25];
     case 'low':
       return [0.85, 1];
   }
+}
+
+/**
+ * Registers an on-demand WebGL frame capture hook (`window.__captureKedrSnapshot`)
+ * so PDF Passport screenshots stay crisp with `preserveDrawingBuffer: false`
+ * (eliminating per-frame backbuffer copy stalls on Retina displays).
+ */
+function CanvasSnapshotBridge() {
+  const { gl, scene, camera } = useThree();
+
+  useEffect(() => {
+    const captureSnapshot = (): string | null => {
+      try {
+        const prevTarget = gl.getRenderTarget();
+        gl.setRenderTarget(null);
+        gl.render(scene, camera);
+        const dataUrl = gl.domElement.toDataURL('image/png');
+        gl.setRenderTarget(prevTarget);
+        return dataUrl.startsWith('data:image/') ? dataUrl : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const win = window as unknown as { __captureKedrSnapshot?: () => string | null };
+    win.__captureKedrSnapshot = captureSnapshot;
+
+    // Also refresh snapshot whenever Passport modal opens so direct canvas.toDataURL() callers never see a cleared buffer
+    const unsubscribe = useSceneStore.subscribe(
+      (s) => s.passportModalOpen,
+      (isOpen) => {
+        if (isOpen) {
+          const snap = captureSnapshot();
+          if (snap) {
+            useSceneStore.getState().setCapturedSnapshotDataUrl(snap);
+          }
+        }
+      },
+    );
+
+    return () => {
+      unsubscribe();
+      if (win.__captureKedrSnapshot === captureSnapshot) {
+        delete win.__captureKedrSnapshot;
+      }
+    };
+  }, [gl, scene, camera]);
+
+  return null;
 }
 
 /**
@@ -34,33 +83,34 @@ export function SceneRoot() {
 
   const dpr = useMemo(() => resolveDprRange(qualityTier), [qualityTier]);
 
-  const handlePerfChange = useCallback(
-    (api: PerformanceMonitorApi) => {
-      setFpsEstimate(api.fps);
-    },
-    [setFpsEstimate],
-  );
-
   const handlePerfIncline = useCallback(
     (api: PerformanceMonitorApi) => {
-      setFpsEstimate(api.fps);
-      setQualityTier(api.factor >= 0.7 ? 'high' : 'medium');
+      const nextTier: QualityTier = api.factor >= 0.7 ? 'high' : 'medium';
+      if (useSceneStore.getState().qualityTier !== nextTier) {
+        setQualityTier(nextTier);
+        setFpsEstimate(api.fps);
+      }
     },
     [setFpsEstimate, setQualityTier],
   );
 
   const handlePerfDecline = useCallback(
     (api: PerformanceMonitorApi) => {
-      setFpsEstimate(api.fps);
-      setQualityTier(api.factor <= 0.35 ? 'low' : 'medium');
+      const nextTier: QualityTier = api.factor <= 0.35 ? 'low' : 'medium';
+      if (useSceneStore.getState().qualityTier !== nextTier) {
+        setQualityTier(nextTier);
+        setFpsEstimate(api.fps);
+      }
     },
     [setFpsEstimate, setQualityTier],
   );
 
   const handlePerfFallback = useCallback(
     (api: PerformanceMonitorApi) => {
-      setFpsEstimate(api.fps);
-      setQualityTier('low');
+      if (useSceneStore.getState().qualityTier !== 'low') {
+        setQualityTier('low');
+        setFpsEstimate(api.fps);
+      }
     },
     [setFpsEstimate, setQualityTier],
   );
@@ -82,7 +132,7 @@ export function SceneRoot() {
         dpr={dpr}
         gl={{
           antialias: true,
-          preserveDrawingBuffer: true,
+          preserveDrawingBuffer: false,
           localClippingEnabled: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
@@ -90,14 +140,15 @@ export function SceneRoot() {
         }}
         camera={{
           fov: 40,
-          near: 0.25,
-          far: 950,
+          near: 0.3,
+          far: 620,
           position: [-12, 11.5, 22],
         }}
         onPointerMissed={handlePointerMissed}
       >
+        <CanvasSnapshotBridge />
+
         <PerformanceMonitor
-          onChange={handlePerfChange}
           onIncline={handlePerfIncline}
           onDecline={handlePerfDecline}
           onFallback={handlePerfFallback}
