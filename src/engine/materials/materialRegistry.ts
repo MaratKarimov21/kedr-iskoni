@@ -225,24 +225,19 @@ export function createHouseMaterialProvider(): HouseMaterialProvider {
       }
 
       case 'dark_eared_casing': {
-        // Signature Begonia dark chocolate eared window casings (respects explicit graphite override)
+        // Signature Begonia deep dark-chocolate eared window casings (respects explicit graphite/white override)
         const casingColor =
           config.trimColor === 'graphite_ral7016'
-            ? '#32363D'
+            ? '#2A2E35'
             : config.trimColor === 'white_ral9003'
               ? '#F3F1EC'
-              : '#382820';
-        const mat = new THREE.MeshStandardMaterial({
+              : '#1E1410';
+        return new THREE.MeshStandardMaterial({
           color: new THREE.Color(casingColor),
           normalMap: wood.normalMap,
-          normalScale: new THREE.Vector2(0.28, 0.28),
-          roughness: 0.46,
-          metalness: 0.03,
-        });
-        return patchSeasonalMaterial(mat, {
-          allowSnow: true,
-          snowStrength: 0.28,
-          allowWetness: true,
+          normalScale: new THREE.Vector2(0.24, 0.24),
+          roughness: 0.52,
+          metalness: 0.02,
         });
       }
 

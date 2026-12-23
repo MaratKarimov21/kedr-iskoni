@@ -12,7 +12,7 @@ const TIMELINE_PILL_LABELS: Readonly<
   Record<MilestoneStageIndex, { shortRu: string; share: string }>
 > = {
   1: { shortRu: '1. Фундамент', share: '15%' },
-  2: { shortRu: '2. Стеновой комплект Кедр', share: '45%' },
+  2: { shortRu: '2. Стены Кедр', share: '45%' },
   3: { shortRu: '3. Тёплый контур', share: '25%' },
   4: { shortRu: '4. Под ключ', share: '15%' },
 };
@@ -156,7 +156,7 @@ export function BottomPriceBar() {
       </AnimatePresence>
 
       {/* Main Floating Price, 4-Stage Timeline & PDF Passport Bar */}
-      <div className="glass-panel pointer-events-auto flex w-full max-w-[1120px] flex-col gap-2.5 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="glass-panel pointer-events-auto flex w-full max-w-[1260px] flex-col gap-2.5 px-4 py-2.5 lg:flex-row lg:items-center lg:justify-between">
         {/* Left: Live Price, RUB/m², Mortgage & BOM Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-3 lg:justify-start">
           <div>
@@ -225,7 +225,7 @@ export function BottomPriceBar() {
                 type="button"
                 onClick={() => handleStageSelect(m.stageIndex)}
                 title={`${m.titleRu}: транш ${formatRub(m.amountRub)} (${m.durationDays} дн.)`}
-                className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] transition-all duration-200 ${
+                className={`flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] transition-all duration-200 ${
                   isSelected
                     ? 'border border-cedar-amber/60 bg-cedar-amber/22 font-medium text-timber-cream'
                     : isCompletedOrCurrent

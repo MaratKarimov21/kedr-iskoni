@@ -810,6 +810,8 @@ export const useSceneStore = create<SceneStore>()(
           assemblyProgress: landingInCustom ? nextTarget : state.assemblyProgress,
           assemblyPlaybackTarget: nextTarget,
           isAssembling: false,
+          passportModalOpen: false,
+          thermalXrayOpen: false,
         };
       });
 

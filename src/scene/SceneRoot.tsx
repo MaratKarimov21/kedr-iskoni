@@ -4,7 +4,6 @@ import { Canvas } from '@react-three/fiber';
 import { Suspense, useCallback, useMemo } from 'react';
 import * as THREE from 'three';
 import type { QualityTier } from '../contracts';
-import { SoundscapeController } from '../engine/audio';
 import { useSceneStore } from '../store';
 import { CustomPlotHouse } from './builder';
 import { CameraRig } from './camera';
@@ -92,7 +91,7 @@ export function SceneRoot() {
         camera={{
           fov: 40,
           near: 0.25,
-          far: 240,
+          far: 950,
           position: [-12, 11.5, 22],
         }}
         onPointerMissed={handlePointerMissed}
@@ -112,7 +111,6 @@ export function SceneRoot() {
         </Suspense>
 
         <CameraRig />
-        <SoundscapeController />
       </Canvas>
     </div>
   );

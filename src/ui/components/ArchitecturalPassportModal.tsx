@@ -191,7 +191,9 @@ export function ArchitecturalPassportModal() {
               АРХИТЕКТУРНЫЙ ПАСПОРТ КОНФИГУРАЦИИ · КЕДР × ИСКОНИ
             </p>
             <h1 className="display-title mt-2 text-3xl sm:text-4xl">
-              Проект «{blueprint.nameRu}» · {blueprint.specs.totalAreaM2} м²
+              {blueprint.nameRu.includes('м²')
+                ? `Проект «${blueprint.nameRu}»`
+                : `Проект «${blueprint.nameRu}» · ${blueprint.specs.totalAreaM2} м²`}
             </h1>
             <p className="mt-1 text-xs text-frost-mist">{blueprint.taglineRu}</p>
           </div>

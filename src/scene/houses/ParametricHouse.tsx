@@ -344,6 +344,12 @@ export function ParametricHouse({
     } else {
       compiled.floor1SectionCaps.visible = false;
     }
+
+    // Hide emissive ceiling lamp discs in top-down floorplan cutaway while keeping warm PointLights active
+    const ceilingFixtures = compiled.interiorLights.getObjectByName('interior_ceiling_fixtures');
+    if (ceilingFixtures) {
+      ceilingFixtures.visible = effectiveCutaway === 'EXTERIOR';
+    }
   });
 
   // Precompute 4 vertical corner lift guide lines & exterior roof-eave overhang projection at Y = 0.06

@@ -206,7 +206,9 @@ function emitWindowAssembly(
   const anchor = wallPoint(frame, sMid, yBot, 0);
 
   const isPanoramic = opening.kind === 'panoramic';
-  const frameW = isPanoramic ? 0.068 : 0.06;
+  const effectiveCasingStyle: CasingStyle =
+    opening.casingStyle ?? blueprint.architecturalStyle.defaultCasingStyle;
+  const frameW = isPanoramic ? 0.068 : effectiveCasingStyle === 'eared_dark' ? 0.042 : 0.058;
   const frameD = Math.min(frame.thickness * 0.68, 0.11);
   const outSign = frame.outSign === 0 ? 1 : frame.outSign;
 
@@ -389,9 +391,11 @@ function emitWindowAssembly(
     opening.casingStyle ?? blueprint.architecturalStyle.defaultCasingStyle;
   const casingRole = resolveCasingRole(casingStyle, config);
   const sillRole: HouseMaterialRole =
-    config.trimColor === 'white_ral9003' || config.trimColor === 'chocolate_ears'
-      ? 'white_accent'
-      : 'trim';
+    casingRole === 'dark_eared_casing'
+      ? 'dark_eared_casing'
+      : config.trimColor === 'white_ral9003' || config.trimColor === 'chocolate_ears'
+        ? 'white_accent'
+        : 'trim';
 
   if (opening.sillHeight > 0.05) {
     const extSillDepth = 0.065;
@@ -460,8 +464,8 @@ function emitOpeningCasings(
   const axisN: Vec3 = [frame.nx, 0, frame.nz];
 
   const isEared = casingStyle === 'eared_dark';
-  const casingW = isEared ? 0.095 : casingStyle === 'minimal_modern' ? 0.055 : 0.085;
-  const extDepth = isEared ? 0.028 : 0.022;
+  const casingW = isEared ? 0.14 : casingStyle === 'minimal_modern' ? 0.055 : 0.085;
+  const extDepth = isEared ? 0.046 : 0.022;
   const intDepth = 0.016;
 
   const sides: readonly { readonly sign: 1 | -1; readonly depth: number; readonly role: HouseMaterialRole; readonly ears: boolean }[] = [
@@ -508,7 +512,7 @@ function emitOpeningCasings(
     }
 
     // Top head trim following exact top profile
-    const earExt = side.ears ? 0.115 : 0;
+    const earExt = side.ears ? 0.145 : 0;
     if (!isGableTriangle) {
       const ds = s1 - s0;
       const dy = rightTopY - leftTopY;

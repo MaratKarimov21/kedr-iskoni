@@ -402,7 +402,7 @@ export function AtmosphereRig() {
 
       {/* Custom Blue-Hour / 4-Season Gradient Sky Dome */}
       <mesh renderOrder={-100} frustumCulled={false}>
-        <sphereGeometry args={[230, 36, 22]} />
+        <sphereGeometry args={[460, 36, 22]} />
         <shaderMaterial
           vertexShader={SKY_DOME_VERTEX}
           fragmentShader={SKY_DOME_FRAGMENT}
