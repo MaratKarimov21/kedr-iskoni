@@ -143,7 +143,7 @@ export function compileHouseGeometry(
       gableUpperBatcher,
     });
 
-    buildFloorInterior(floorBatcher, floor);
+    buildFloorInterior(floorBatcher, floor, blueprint.roof);
   }
 
   ownedGeometries.push(

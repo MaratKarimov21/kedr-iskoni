@@ -60,13 +60,13 @@ interface BollardPlacement {
 }
 
 const STREET_BOLLARDS: readonly BollardPlacement[] = [
-  // North curb bollards framing Plots #1, #2, #3 (only 2 central soft fill PointLights total for locked 60 FPS)
+  // North curb bollards framing Plots #1, #2, #3 (1 central soft fill PointLight matching 1 per focused house -> zero shader recompile!)
   { x: -31.5, z: -4.15 },
   { x: -22.6, z: -4.15 },
-  { x: -12.2, z: -4.15, hasPointLight: true },
-  { x: -3.2, z: -4.15 },
+  { x: -12.2, z: -4.15 },
+  { x: -3.2, z: -4.15, hasPointLight: true },
   { x: 4.8, z: -4.15 },
-  { x: 12.6, z: -4.15, hasPointLight: true },
+  { x: 12.6, z: -4.15 },
   { x: 20.4, z: -4.15 },
   { x: 31.8, z: -4.15 },
   // South curb bollards framing Plot #4 & lane perspective

@@ -230,15 +230,16 @@ function createSiberianCedarBoughGeometry(): THREE.BufferGeometry {
       const pz = pos.getZ(i);
       // Smooth continuous botanical undulation (periodic in angle so sphere seam stays airtight)
       const angle = Math.atan2(pz, px);
-      const wave = 1.0 + 0.12 * Math.sin(angle * 3.0 + phase) + 0.07 * Math.cos(py * 4.0 + phase);
+      const wave = 1.0 + 0.15 * Math.sin(angle * 4.0 + phase) + 0.08 * Math.cos(py * 5.0 + phase);
       const outT = THREE.MathUtils.clamp((px + 1.0) * 0.5, 0, 1);
-      // Natural heavy Siberian snow-bent bough arch with fuller upper cushion & shaded concave underside
-      const archY = -droopTip * outT * outT + (py > 0 ? 0.12 * (1 - outT * 0.35) : -0.04);
-      const fanWidth = width * (0.68 + 0.40 * outT);
+      // Tapered architectural conifer bough blade: flat layered needle spray tapering to a crisp tip
+      const tipThicknessTaper = Math.max(0.18, 1.0 - 0.76 * Math.pow(outT, 1.45));
+      const archY = -droopTip * outT * outT + (py > 0 ? 0.05 * (1 - outT * 0.65) : -0.02);
+      const fanWidth = width * (0.86 - 0.52 * Math.pow(outT, 1.6));
       pos.setXYZ(
         i,
         px * length * wave,
-        py * height * (0.86 + 0.22 * (1 - outT)) + archY,
+        py * height * 0.58 * tipThicknessTaper + archY,
         pz * fanWidth * wave,
       );
     }

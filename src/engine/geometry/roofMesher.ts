@@ -710,28 +710,35 @@ function compileSingleRoofPlane(
     const intervals = clipLineToPolygonXZ(lineOrigin, [dx, dz], tri.outerCCW);
     const rafterOrder = 0.02 + (i / Math.max(1, rafterCount - 1)) * 0.24;
 
+    const perpThickness = thickness * cosP;
+    const rafterDepth = Math.max(0.08, Math.min(0.13, perpThickness * 0.6));
+    const rafterNormalOffset = perpThickness * 0.44;
+
     for (const [d0, d1] of intervals) {
-      const d0Clip = d0 + 0.04;
-      const d1Clip = d1 - 0.04;
+      const d0Clip = d0 + 0.16;
+      const d1Clip = d1 - 0.16;
       const slopeLen = (d1Clip - d0Clip) / Math.max(0.2, cosP);
-      if (slopeLen < 0.15) {
+      if (slopeLen < 0.18) {
         continue;
       }
       const dMid = (d0Clip + d1Clip) * 0.5;
       const mx = rx * rVal + dx * dMid;
       const mz = rz * rVal + dz * dMid;
-      const my = yBotAt(mx, mz) + 0.06;
+      const baseBotY = yBotAt(mx, mz);
+      const cx = mx + normalUp[0] * rafterNormalOffset;
+      const cy = baseBotY + normalUp[1] * rafterNormalOffset;
+      const cz = mz + normalUp[2] * rafterNormalOffset;
       rafterBucket.addOrientedBox(
-        [mx, my, mz],
+        [cx, cy, cz],
         axisR,
         normalUp,
         axisD,
-        0.05,
-        0.19,
+        0.048,
+        rafterDepth,
         slopeLen,
         stage,
         rafterOrder,
-        [mx, my - 0.1, mz],
+        [cx, cy - 0.08, cz],
       );
     }
   }

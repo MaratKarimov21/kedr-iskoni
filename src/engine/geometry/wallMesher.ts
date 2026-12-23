@@ -318,17 +318,26 @@ function buildWallRoofProfile(
 
   const collectFromPlanes = (planes: readonly RoofPlaneSpec[]): void => {
     for (const plane of planes) {
-      const paddedPoly = offsetPolygonXZ(plane.footprintPolygon, 0.14);
-      const intervals = clipLineToPolygonXZ(frame.start, [frame.tx, frame.tz], paddedPoly);
+      const intervals = clipLineToPolygonXZ(frame.start, [frame.tx, frame.tz], plane.footprintPolygon);
       if (intervals.length === 0) {
         continue;
       }
-      const yAtStart = evaluateSingleRoofPlaneY(plane, frame.start[0], frame.start[1]);
-      const yAtStartPlus1 = evaluateSingleRoofPlaneY(
-        plane,
-        frame.start[0] + frame.tx,
-        frame.start[1] + frame.tz,
-      );
+      const dLen = Math.hypot(plane.slopeDirection[0], plane.slopeDirection[1]) || 1;
+      const sdx = plane.slopeDirection[0] / dLen;
+      const sdz = plane.slopeDirection[1] / dLen;
+      const pitchRad = (plane.pitchDeg * Math.PI) / 180;
+      // Seat wall top cleanly inside roof sandwich, accounting for half-wall thickness along slope normal
+      const crossSlopeAlign = Math.abs(frame.nx * sdx + frame.nz * sdz);
+      const roofSeatClearance = 0.035 + frame.halfThickness * crossSlopeAlign * Math.tan(pitchRad);
+
+      const yAtStart =
+        evaluateSingleRoofPlaneY(plane, frame.start[0], frame.start[1]) - roofSeatClearance;
+      const yAtStartPlus1 =
+        evaluateSingleRoofPlaneY(
+          plane,
+          frame.start[0] + frame.tx,
+          frame.start[1] + frame.tz,
+        ) - roofSeatClearance;
       const slope = yAtStartPlus1 - yAtStart;
 
       for (const [a, b] of intervals) {

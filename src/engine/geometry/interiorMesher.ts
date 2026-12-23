@@ -6,6 +6,7 @@ import type {
   FurnitureSlotSpec,
   HouseMaterialRole,
   HouseVisualConfig,
+  RoofPlaneSpec,
   RoomSpec,
   StairSpec,
   Vec2,
@@ -13,6 +14,7 @@ import type {
 } from '@/contracts';
 import { ASSEMBLY_STAGES } from './assemblyShaderHook';
 import {
+  evaluateRoofHeightAt,
   MeshBatcher,
   offsetPolygonXZ,
   polygonCentroid,
@@ -37,6 +39,7 @@ const FLOOR_MATERIAL_TO_ROLE: Readonly<Record<FloorMaterialId, HouseMaterialRole
 export function buildFloorInterior(
   batcher: MeshBatcher,
   floor: FloorSpec,
+  roofPlanes?: readonly RoofPlaneSpec[],
 ): void {
   // 1. Structural floor slab with `voidCutouts` punched via THREE.ShapeUtils holes
   emitStructuralSlab(batcher, floor);
@@ -65,7 +68,7 @@ export function buildFloorInterior(
         floor.level === 1
           ? 0.52 + ((roomIdx + furnIdx / furnCount) / roomCount) * 0.44
           : 0.68 + ((roomIdx + furnIdx / furnCount) / roomCount) * 0.28;
-      emitFurnitureSilhouette(batcher, slot, furnBaseY, roomStage, order);
+      emitFurnitureSilhouette(batcher, slot, furnBaseY, roomStage, order, roofPlanes);
     });
   });
 
@@ -437,6 +440,7 @@ function emitFurnitureSilhouette(
   baseY: number,
   stage: number,
   buildOrder: number,
+  roofPlanes?: readonly RoofPlaneSpec[],
 ): void {
   const defSize = DEFAULT_FURNITURE_SIZES[slot.kind];
   const w = slot.size?.[0] ?? defSize[0];
@@ -461,13 +465,42 @@ function emitFurnitureSilhouette(
     sy: number,
     sz: number,
   ): void => {
+    const wx = cx + ax[0] * lx + az[0] * lz;
+    const wz = cz + ax[2] * lx + az[2] * lz;
+    const botY = baseY + lyCenter - sy * 0.5;
+    let topY = baseY + lyCenter + sy * 0.5;
+
+    if (roofPlanes && roofPlanes.length > 0 && lyCenter + sy * 0.5 > 1.15) {
+      let minRoofCeil = Infinity;
+      const hx = sx * 0.5;
+      const hz = sz * 0.5;
+      for (const sgnX of [-1, 1] as const) {
+        for (const sgnZ of [-1, 1] as const) {
+          const px = wx + ax[0] * (sgnX * hx) + az[0] * (sgnZ * hz);
+          const pz = wz + ax[2] * (sgnX * hx) + az[2] * (sgnZ * hz);
+          const ryAtCorner = evaluateRoofHeightAt(px, pz, roofPlanes);
+          if (ryAtCorner !== null && ryAtCorner - 0.14 < minRoofCeil) {
+            minRoofCeil = ryAtCorner - 0.14;
+          }
+        }
+      }
+      if (Number.isFinite(minRoofCeil)) {
+        topY = Math.min(topY, minRoofCeil);
+      }
+    }
+
+    const clampedSy = topY - botY;
+    if (clampedSy < 0.025) {
+      return;
+    }
+
     batcher.bucket(role).addOrientedBox(
-      [cx + ax[0] * lx + az[0] * lz, baseY + lyCenter, cz + ax[2] * lx + az[2] * lz],
+      [wx, botY + clampedSy * 0.5, wz],
       ax,
       ay,
       az,
       sx,
-      sy,
+      clampedSy,
       sz,
       stage,
       buildOrder,
