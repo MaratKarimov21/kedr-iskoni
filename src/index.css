@@ -1,50 +1,51 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   Кедр × Искони — Editorial Siberian / Nordic Architectural Luxury
-   Дизайн-токены из docs/CREATIVE_DIRECTION.md
+   Кедр × Искони — Architectural Studio Design System
+   Snøhetta / Zumthor / Porsche Configurator Restraint
    ========================================================================== */
 
 @theme {
-  /* Палитра «Синий час» / «Таёжные сумерки» */
-  --color-taiga-twilight: #0b1014;
-  --color-smoked-bark: #171c21;
-  --color-cedar-amber: #d98a3c;
-  --color-cedar-amber-bright: #eda958;
-  --color-timber-cream: #f2ece1;
-  --color-frost-mist: #9aa5ae;
-  --color-siberian-lichen: #526b56;
+  /* Сдержанная архитектурная палитра */
+  --color-taiga-twilight: #0e1115;
+  --color-smoked-bark: #15191f;
+  --color-cedar-amber: #c4935f;
+  --color-cedar-amber-bright: #d2a472;
+  --color-timber-cream: #efece6;
+  --color-frost-mist: #8c939b;
+  --color-siberian-lichen: #5e7562;
 
   /* Семантические алиасы */
-  --color-canvas: #0b1014;
-  --color-surface: #171c21;
-  --color-accent: #d98a3c;
-  --color-accent-bright: #eda958;
-  --color-ink: #f2ece1;
-  --color-muted: #9aa5ae;
-  --color-success: #526b56;
+  --color-canvas: #0e1115;
+  --color-surface: #15191f;
+  --color-accent: #c4935f;
+  --color-accent-bright: #d2a472;
+  --color-ink: #efece6;
+  --color-muted: #8c939b;
+  --color-success: #5e7562;
 
   /* Типографика */
   --font-serif: "Cormorant Garamond", Georgia, serif;
   --font-sans: "Golos Text", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  /* Радиусы и тени архитектурных панелей */
-  --radius-panel: 1.25rem;
-  --shadow-ember: 0 18px 50px -18px rgba(217, 138, 60, 0.45);
-  --shadow-panel: 0 24px 70px -28px rgba(0, 0, 0, 0.85);
+  /* Строгие архитектурные радиусы и тени (без свечений) */
+  --radius-panel: 0.75rem;
+  --shadow-panel: 0 24px 60px -24px rgba(0, 0, 0, 0.82);
 
-  /* Тайминги микро-анимаций */
+  /* Тайминг переходов */
   --ease-architectural: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
   :root {
     color-scheme: dark;
-    --glass-bg: rgba(13, 19, 24, 0.66);
-    --glass-border: rgba(242, 236, 225, 0.12);
-    --glass-blur: blur(22px) saturate(135%);
-    --hairline: rgba(242, 236, 225, 0.08);
+    --sheet-bg: rgba(14, 17, 21, 0.84);
+    --topbar-bg: rgba(14, 17, 21, 0.78);
+    --sheet-border: rgba(255, 255, 255, 0.08);
+    --sheet-blur: blur(20px) saturate(120%);
+    --hairline: rgba(255, 255, 255, 0.08);
+    --hairline-subtle: rgba(255, 255, 255, 0.06);
   }
 
   * {
@@ -60,8 +61,8 @@
   }
 
   html {
-    background-color: var(--color-taiga-twilight);
-    color: var(--color-timber-cream);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -71,16 +72,13 @@
     overflow: hidden;
     font-family: var(--font-sans);
     font-feature-settings: "ss01" 1, "cv11" 1;
-    background:
-      radial-gradient(1200px 700px at 78% 12%, rgba(217, 138, 60, 0.09), transparent 62%),
-      radial-gradient(900px 600px at 8% 88%, rgba(82, 107, 86, 0.14), transparent 65%),
-      var(--color-taiga-twilight);
-    color: var(--color-timber-cream);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
   }
 
   ::selection {
-    background: rgba(217, 138, 60, 0.36);
-    color: var(--color-timber-cream);
+    background: rgba(196, 147, 95, 0.28);
+    color: var(--color-ink);
   }
 
   button,
@@ -91,62 +89,80 @@
     color: inherit;
   }
 
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
   :focus-visible {
-    outline: 2px solid var(--color-cedar-amber-bright);
+    outline: 1.5px solid var(--color-cedar-amber);
     outline-offset: 2px;
   }
 }
 
 @layer components {
-  /* Матовая минеральная стеклянная панель HUD */
+  /* Верхняя единая архитектурная полоса 52px */
+  .arch-topbar {
+    background: var(--topbar-bg);
+    -webkit-backdrop-filter: var(--sheet-blur);
+    backdrop-filter: var(--sheet-blur);
+    border-bottom: 1px solid var(--sheet-border);
+    color: var(--color-ink);
+    isolation: isolate;
+  }
+
+  /* Строгий архитектурный лист / панель (12px radius, матовый графит) */
+  .arch-sheet,
   .glass-panel {
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
-    border: 1px solid var(--glass-border);
+    background: var(--sheet-bg);
+    -webkit-backdrop-filter: var(--sheet-blur);
+    backdrop-filter: var(--sheet-blur);
+    border: 1px solid var(--sheet-border);
     border-radius: var(--radius-panel);
-    box-shadow:
-      var(--shadow-panel),
-      inset 0 1px 0 rgba(242, 236, 225, 0.06);
-    color: var(--color-timber-cream);
+    box-shadow: var(--shadow-panel);
+    color: var(--color-ink);
     isolation: isolate;
   }
 
   .glass-panel-soft {
-    background: rgba(23, 28, 33, 0.56);
-    -webkit-backdrop-filter: blur(16px) saturate(125%);
-    backdrop-filter: blur(16px) saturate(125%);
-    border: 1px solid rgba(242, 236, 225, 0.09);
-    border-radius: 1rem;
+    background: rgba(21, 25, 31, 0.65);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    border: 1px solid var(--hairline);
+    border-radius: 0.625rem;
   }
 
+  .arch-divider,
   .glass-divider {
     height: 1px;
     width: 100%;
-    background: linear-gradient(
-      90deg,
-      transparent,
-      rgba(242, 236, 225, 0.14) 18%,
-      rgba(242, 236, 225, 0.14) 82%,
-      transparent
-    );
+    background: var(--hairline);
   }
 
-  .eyebrow {
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
+  /* Спокойные подзаголовки секций в обычном регистре (без ALL-CAPS) */
+  .section-label {
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
     font-weight: 500;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--color-frost-mist);
+    line-height: 1.3;
+    letter-spacing: 0.005em;
+    color: var(--color-muted);
+  }
+
+  /* Совместимость со старым классом, приведённая к спокойному стилю */
+  .eyebrow {
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.005em;
+    color: var(--color-muted);
   }
 
   .display-title {
     font-family: var(--font-serif);
     font-weight: 500;
-    letter-spacing: -0.015em;
-    line-height: 1.02;
-    color: var(--color-timber-cream);
+    letter-spacing: -0.01em;
+    line-height: 1.06;
+    color: var(--color-ink);
   }
 
   .metric-mono {
@@ -155,8 +171,60 @@
     font-feature-settings: "tnum" 1;
   }
 
-  .amber-glow {
-    box-shadow: var(--shadow-ember);
+  /* Единственная акцентная кнопка первичного действия (#C4935F) */
+  .btn-primary-bronze {
+    background-color: #c4935f;
+    color: #0e1115;
+    font-weight: 500;
+    border-radius: 0.5rem;
+    transition: background-color 160ms var(--ease-architectural);
+  }
+
+  .btn-primary-bronze:hover {
+    background-color: #d0a16e;
+  }
+
+  .btn-primary-bronze:active {
+    background-color: #b88753;
+  }
+
+  /* Тактильный прецизионный слайдер */
+  .arch-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 2px;
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    outline: none;
+    cursor: pointer;
+  }
+
+  .arch-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #efece6;
+    border: 1.5px solid #0e1115;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+    transition: transform 140ms var(--ease-architectural), background-color 140ms ease;
+  }
+
+  .arch-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+    background: #ffffff;
+  }
+
+  .arch-slider::-moz-range-thumb {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #efece6;
+    border: 1.5px solid #0e1115;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+    transition: transform 140ms var(--ease-architectural), background-color 140ms ease;
   }
 
   .hairline {
@@ -165,15 +233,14 @@
 }
 
 @layer utilities {
-  /* Тонкие фирменные скроллбары */
   .scrollbar-architectural {
     scrollbar-width: thin;
-    scrollbar-color: rgba(242, 236, 225, 0.2) transparent;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
   }
 
   .scrollbar-architectural::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 4px;
+    height: 4px;
   }
 
   .scrollbar-architectural::-webkit-scrollbar-track {
@@ -181,15 +248,12 @@
   }
 
   .scrollbar-architectural::-webkit-scrollbar-thumb {
-    background: rgba(242, 236, 225, 0.16);
+    background: rgba(255, 255, 255, 0.15);
     border-radius: 999px;
-    border: 1px solid transparent;
-    background-clip: padding-box;
   }
 
   .scrollbar-architectural::-webkit-scrollbar-thumb:hover {
-    background: rgba(217, 138, 60, 0.5);
-    background-clip: padding-box;
+    background: rgba(255, 255, 255, 0.28);
   }
 
   .scrollbar-architectural::-webkit-scrollbar-corner {
@@ -210,15 +274,14 @@
   }
 }
 
-/* Глобальные тонкие скроллбары для всех прокручиваемых областей */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(242, 236, 225, 0.16) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
 }
 
 *::-webkit-scrollbar-track {
@@ -226,28 +289,12 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(242, 236, 225, 0.16);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(217, 138, 60, 0.48);
-}
-
-@keyframes ember-pulse {
-  0%,
-  100% {
-    opacity: 0.85;
-    filter: drop-shadow(0 0 4px rgba(237, 169, 88, 0.35));
-  }
-  50% {
-    opacity: 1;
-    filter: drop-shadow(0 0 12px rgba(237, 169, 88, 0.7));
-  }
-}
-
-.animate-ember-pulse {
-  animation: ember-pulse 3.2s var(--ease-architectural) infinite;
+  background: rgba(255, 255, 255, 0.26);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -262,12 +309,12 @@
 }
 
 /* ==========================================================================
-   Печать: чистый A4 «Архитектурный паспорт» без HUD и WebGL-оверлеев
+   Печать A4: Чистый архитектурный паспорт на бумаге
    ========================================================================== */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 14mm 12mm;
+    margin: 13mm 12mm;
   }
 
   html,
@@ -277,13 +324,13 @@
     height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
-    color: #14181c !important;
+    color: #14171a !important;
   }
 
   body {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
-    font-size: 10.5pt;
+    font-size: 10pt;
     line-height: 1.45;
   }
 
@@ -293,14 +340,15 @@
     display: none !important;
   }
 
+  .arch-sheet,
   .glass-panel,
   .glass-panel-soft {
     background: #ffffff !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
-    border: 1px solid #c9c4b8 !important;
+    border: 1px solid #d4cfc6 !important;
     box-shadow: none !important;
-    color: #14181c !important;
+    color: #14171a !important;
     border-radius: 0 !important;
     break-inside: avoid;
   }
@@ -309,12 +357,13 @@
   h1,
   h2,
   h3 {
-    color: #14181c !important;
+    color: #14171a !important;
   }
 
+  .section-label,
   .eyebrow,
   .text-frost-mist {
-    color: #4b545c !important;
+    color: #525960 !important;
   }
 
   .print-break-before {

@@ -1,4 +1,3 @@
-import { ArrowRight, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { CatalogHouseId } from '@/contracts';
 import { CATALOG_BLUEPRINT_LIST } from '@/domain/blueprints';
@@ -17,30 +16,25 @@ export function StreetOverviewOverlay() {
   return (
     <motion.aside
       data-print="hide"
-      initial={{ opacity: 0, y: 18 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 14 }}
-      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-      aria-label="Путеводитель по Кедровому кварталу"
-      className="no-print glass-panel pointer-events-auto fixed bottom-4 left-4 z-20 w-[calc(100vw-2rem)] max-w-[440px] p-4"
+      exit={{ opacity: 0, y: 10 }}
+      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+      aria-label="Индекс Кедрового квартала"
+      className="no-print arch-sheet pointer-events-auto fixed bottom-5 left-5 z-20 w-[calc(100vw-2.5rem)] max-w-[440px] p-5"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="eyebrow flex items-center gap-1.5 text-cedar-amber-bright">
-            <span className="inline-block h-1.5 w-1.5 rounded-full bg-cedar-amber-bright animate-ember-pulse" />
-            <span>Кедровый квартал · Вечерний показ</span>
-          </p>
-          <p className="mt-1.5 text-xs leading-relaxed text-timber-cream/85">
-            Выберите один из трёх домов Искони или разверните камеру к свободному участку №4 напротив
-          </p>
-        </div>
-      </div>
+      <h1 className="display-title text-[26px]">Кедровый квартал</h1>
+      <p className="mt-1 text-[12px] leading-relaxed text-[#8C939B]">
+        Три реализованных дома Искони и свободный участок для вашего проекта.
+      </p>
 
-      <div className="mt-3 grid grid-cols-3 gap-2">
+      {/* 3-Column Architectural Index separated by vertical hairlines */}
+      <div className="my-4 grid grid-cols-3 divide-x divide-white/[0.08] border-y border-white/[0.08]">
         {CATALOG_BLUEPRINT_LIST.map((bp, index) => {
           const houseId = bp.id as CatalogHouseId;
           const livePrice = estimateHouseCost(bp, houseConfigs[houseId], 3).totalWarmContourRub;
           const isHovered = hoveredHouseId === houseId;
+          const indexStr = String(index + 1).padStart(2, '0');
 
           return (
             <button
@@ -52,39 +46,31 @@ export function StreetOverviewOverlay() {
                 playWoodClickSound();
                 selectShowcaseHouse(houseId);
               }}
-              className={`group flex flex-col justify-between rounded-xl border p-2.5 text-left transition-all duration-200 ${
-                isHovered
-                  ? 'border-cedar-amber/60 bg-cedar-amber/15'
-                  : 'border-timber-cream/10 bg-smoked-bark/65 hover:border-cedar-amber/45 hover:bg-smoked-bark/90'
-              }`}
+              className={`group flex flex-col justify-between py-3.5 text-left transition-colors ${
+                index === 0 ? 'pr-3' : index === 1 ? 'px-3' : 'pl-3'
+              } ${isHovered ? 'bg-white/[0.04]' : 'hover:bg-white/[0.03]'}`}
             >
               <div>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="metric-mono text-[9px] uppercase tracking-[0.12em] text-frost-mist">
-                    Уч. №{index + 1}
-                  </span>
-                  {bp.badgeRu && (
-                    <span className="metric-mono rounded px-1 py-0.2 text-[8px] font-semibold tracking-[0.08em] bg-cedar-amber/20 text-cedar-amber-bright">
-                      {bp.badgeRu}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-1 font-serif text-base font-medium leading-tight text-timber-cream group-hover:text-cedar-amber-bright">
+                <span className="metric-mono text-[10.5px] text-[#8C939B]">{indexStr}</span>
+                <div className="mt-0.5 font-serif text-[19px] font-medium leading-tight text-[#EFECE6] transition-colors group-hover:text-white">
                   {bp.nameRu}
-                </div>
-                <div className="metric-mono mt-0.5 text-[10px] text-frost-mist">
-                  {bp.specs.totalAreaM2} м² · {bp.specs.floors} эт.
                 </div>
               </div>
 
-              <div className="metric-mono mt-2 border-t border-timber-cream/8 pt-1.5 text-[11px] font-medium text-cedar-amber-bright">
-                {formatMillionsRu(livePrice)}
+              <div className="mt-2 space-y-0.5">
+                <div className="metric-mono text-[11px] text-[#8C939B]">
+                  {bp.specs.totalAreaM2} м²
+                </div>
+                <div className="metric-mono text-[11.5px] text-[#EFECE6]/90">
+                  {formatMillionsRu(livePrice)}
+                </div>
               </div>
             </button>
           );
         })}
       </div>
 
+      {/* Plot #4 Editorial Link */}
       <button
         type="button"
         onMouseEnter={() => setHoveredHouseId('custom')}
@@ -93,24 +79,19 @@ export function StreetOverviewOverlay() {
           playWoodClickSound();
           enterCustomBuilder();
         }}
-        className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-cedar-amber/45 bg-gradient-to-r from-cedar-amber/20 via-cedar-amber/12 to-transparent px-3.5 py-2.5 text-left transition-all duration-200 hover:border-cedar-amber-bright hover:from-cedar-amber/28"
+        className="group flex w-full items-center justify-between pt-0.5 text-left text-[12.5px] transition-colors"
       >
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-cedar-amber/40 bg-cedar-amber/18 text-cedar-amber-bright">
-            <Sparkles strokeWidth={1.5} className="h-3.5 w-3.5" />
+        <span className="flex items-baseline gap-2.5">
+          <span className="metric-mono text-[10.5px] text-[#8C939B]">04</span>
+          <span className="text-[#EFECE6]/90 transition-colors group-hover:text-[#EFECE6]">
+            Индивидуальный проект на участке напротив
           </span>
-          <div>
-            <div className="text-xs font-medium text-timber-cream">
-              Участок №4 · Живая лазерная геодезия
-            </div>
-            <div className="text-[10px] text-frost-mist">
-              60–240 м² · СНиП участка · послойная 3D-сборка
-            </div>
-          </div>
-        </div>
-        <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-cedar-amber-bright">
-          <span>Собрать свой проект</span>
-          <ArrowRight strokeWidth={1.6} className="h-3.5 w-3.5" />
+        </span>
+        <span
+          aria-hidden="true"
+          className="text-[#C4935F] transition-transform duration-200 group-hover:translate-x-0.5"
+        >
+          →
         </span>
       </button>
     </motion.aside>

@@ -30,6 +30,28 @@ export function formatSignedRub(deltaRub: number): string {
   return formatRub(rounded);
 }
 
+/** Formats wall price multiplier into a clean tabular delta (`База`, `+28%`, `−14%`). */
+export function formatWallPriceDeltaLabel(
+  priceMultiplier: number,
+  baseWarmContourRub?: number,
+): string {
+  if (Math.abs(priceMultiplier - 1) < 0.001) {
+    return 'База';
+  }
+  if (baseWarmContourRub && Number.isFinite(baseWarmContourRub)) {
+    const deltaRub = Math.round(baseWarmContourRub * (priceMultiplier - 1));
+    const absMillions = Math.abs(deltaRub) / 1_000_000;
+    const sign = deltaRub > 0 ? '+' : '−';
+    if (absMillions >= 1) {
+      return `${sign}${absMillions.toFixed(2).replace('.', ',')} млн`;
+    }
+    const thousands = Math.round(Math.abs(deltaRub) / 1000);
+    return `${sign}${thousands} тыс.`;
+  }
+  const pct = Math.round((priceMultiplier - 1) * 100);
+  return pct > 0 ? `+${pct}%` : `−${Math.abs(pct)}%`;
+}
+
 /** Formats decimal values with Russian comma (`76,6`, `4,2`). */
 export function formatDecimalRu(value: number, fractionDigits = 1): string {
   if (!Number.isFinite(value)) {
@@ -84,67 +106,66 @@ export function describeSolarInsolation(sunHour: number, compassAzimuthDeg: numb
   noteRu: string;
   facadeOrientationRu: string;
 } {
-  // Street facade faces +Z (which is South = 180° when North is at -Z / 0°).
   const mainFacadeAzimuth = (compassAzimuthDeg + 180) % 360;
   const terraceSide = formatCardinalRu(mainFacadeAzimuth);
 
-  const facadeOrientationRu = `Главный витраж ориентирован на ${terraceSide.fullRu.toLowerCase()} (${Math.round(compassAzimuthDeg)}° С)`;
+  const facadeOrientationRu = `Главный фасад — ${terraceSide.fullRu.toLowerCase()} (${Math.round(compassAzimuthDeg)}° С)`;
 
   if (sunHour >= 6 && sunHour < 10.5) {
     return {
-      phaseRu: 'Утренняя инсоляция · Косые лучи',
+      phaseRu: 'Утренний низкий свет',
       noteRu:
-        'Мягкое утреннее солнце проникает в кухню-столовую и восточные спальни — чистый бодрящий свет для утреннего кофе без перегрева.',
+        'Мягкие косые лучи освещают кухню-столовую и восточные комнаты без дневного перегрева.',
       facadeOrientationRu,
     };
   }
 
   if (sunHour >= 10.5 && sunHour < 16) {
     return {
-      phaseRu: 'Дневной зенит · Пассивный солнечный прогрев',
+      phaseRu: 'Дневной зенит',
       noteRu:
-        'Высокое солнце прогревает панорамное остекление и открытую террасу, а глубокие свесы кровли защищают интерьер от летнего зноя.',
+        'Высокое солнце прогревает остекление и террасу, глубокие свесы кровли отсекают прямой летний зной.',
       facadeOrientationRu,
     };
   }
 
   if (sunHour >= 16 && sunHour < 19.25) {
     return {
-      phaseRu: 'Золотой закат и «Синий час» (2700K)',
+      phaseRu: 'Вечер и сумерки (2700K)',
       noteRu:
-        'Предзакатные лучи скользят по главной террасе и текстуре бруса, уступая место тёплому янтарному свечению очага и второго света на снегу.',
+        'Низкие закатные лучи скользят по рельефу бруса, переходя в тёплый камерный свет интерьера.',
       facadeOrientationRu,
     };
   }
 
   return {
-    phaseRu: 'Камерная ночная архитектура',
+    phaseRu: 'Ночной силуэт',
     noteRu:
-      'Тёплая архитектурная подсветка подшивов кровли, деревянных мостков и панорамных витражей формирует приватный силуэт усадьбы.',
+        'Подсветка свесов кровли и тёплый свет панорамных окон формируют спокойный контур дома на участке.',
     facadeOrientationRu,
   };
 }
 
-/** Tactile procedural CSS wood-grain swatch for wall technology cards. */
+/** Tactile procedural CSS wood-endgrain / lamella swatch for 28×28px wall system rows. */
 export function buildWallGrainSwatchStyle(
   species: WoodSpecies,
   mode: WallConstructionMode,
 ): CSSProperties {
   const palette: Record<WoodSpecies, { base: string; highlight: string; ring: string }> = {
     pine: {
-      base: '#C99255',
-      highlight: '#E4BA82',
-      ring: 'rgba(98, 58, 24, 0.34)',
+      base: '#B88652',
+      highlight: '#D6AA78',
+      ring: 'rgba(72, 42, 18, 0.38)',
     },
     spruce: {
-      base: '#D7B27C',
-      highlight: '#EED3A7',
-      ring: 'rgba(116, 82, 42, 0.26)',
+      base: '#C9A878',
+      highlight: '#E3C89E',
+      ring: 'rgba(92, 66, 34, 0.32)',
     },
     cedar: {
-      base: '#B67043',
-      highlight: '#D69868',
-      ring: 'rgba(78, 39, 18, 0.42)',
+      base: '#9E6039',
+      highlight: '#C48458',
+      ring: 'rgba(58, 28, 12, 0.46)',
     },
   };
 
@@ -154,9 +175,9 @@ export function buildWallGrainSwatchStyle(
     return {
       backgroundColor: p.base,
       backgroundImage: [
-        `linear-gradient(135deg, rgba(255,255,255,0.16) 0%, transparent 55%)`,
-        `repeating-linear-gradient(90deg, transparent 0px, transparent 9px, ${p.ring} 9px, ${p.ring} 10px)`,
-        `repeating-linear-gradient(0deg, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0.06) 5px, transparent 5px, transparent 10px)`,
+        `linear-gradient(135deg, rgba(255,255,255,0.14) 0%, transparent 60%)`,
+        `repeating-linear-gradient(90deg, transparent 0px, transparent 6px, ${p.ring} 6px, ${p.ring} 7px)`,
+        `repeating-linear-gradient(0deg, rgba(255,255,255,0.08) 0px, rgba(255,255,255,0.08) 7px, ${p.ring} 7px, ${p.ring} 8px)`,
         `linear-gradient(180deg, ${p.highlight} 0%, ${p.base} 100%)`,
       ].join(', '),
     };
@@ -165,15 +186,15 @@ export function buildWallGrainSwatchStyle(
   return {
     backgroundColor: p.base,
     backgroundImage: [
-      `radial-gradient(ellipse 18px 5px at 68% 36%, ${p.ring}, transparent 75%)`,
-      `repeating-linear-gradient(180deg, transparent 0px, transparent 11px, rgba(28, 16, 8, 0.42) 11px, rgba(255, 244, 226, 0.16) 12.5px)`,
-      `repeating-linear-gradient(3deg, transparent 0px, transparent 3px, ${p.ring} 3px, transparent 5px)`,
+      `radial-gradient(ellipse 14px 6px at 65% 34%, ${p.ring}, transparent 72%)`,
+      `radial-gradient(ellipse 12px 5px at 35% 74%, ${p.ring}, transparent 72%)`,
+      `repeating-linear-gradient(180deg, transparent 0px, transparent 8px, rgba(22, 12, 6, 0.42) 8px, rgba(255, 245, 230, 0.14) 9px)`,
       `linear-gradient(135deg, ${p.highlight} 0%, ${p.base} 100%)`,
     ].join(', '),
   };
 }
 
-/** Tactile CSS swatch for facade wood stains, RAL metals, and trim finishes. */
+/** Tactile CSS swatch for 24×24px physical facade wood stains, RAL metals, and trim finishes. */
 export function buildColorSwatchStyle(
   swatch: ColorSwatchSpec,
   kind: 'wood' | 'roof' | 'trim',
@@ -183,8 +204,8 @@ export function buildColorSwatchStyle(
     return {
       backgroundColor: swatch.hex,
       backgroundImage: [
-        `repeating-linear-gradient(8deg, rgba(255,255,255,0.07) 0px, rgba(255,255,255,0.07) 2px, transparent 2px, transparent 5px)`,
-        `linear-gradient(135deg, ${secondary} 0%, ${swatch.hex} 72%)`,
+        `repeating-linear-gradient(12deg, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0.06) 1.5px, transparent 1.5px, transparent 4px)`,
+        `linear-gradient(135deg, ${secondary} 0%, ${swatch.hex} 76%)`,
       ].join(', '),
     };
   }
@@ -193,29 +214,21 @@ export function buildColorSwatchStyle(
     return {
       backgroundColor: swatch.hex,
       backgroundImage: [
-        `repeating-linear-gradient(90deg, rgba(255,255,255,0.09) 0px, rgba(255,255,255,0.09) 1px, transparent 1px, transparent 6px)`,
-        `linear-gradient(145deg, ${secondary} 0%, ${swatch.hex} 78%)`,
+        `repeating-linear-gradient(90deg, rgba(255,255,255,0.07) 0px, rgba(255,255,255,0.07) 1px, transparent 1px, transparent 5px)`,
+        `linear-gradient(145deg, ${secondary} 0%, ${swatch.hex} 80%)`,
       ].join(', '),
     };
   }
 
   return {
     backgroundColor: swatch.hex,
-    backgroundImage: `linear-gradient(135deg, ${secondary} 0%, ${swatch.hex} 80%)`,
+    backgroundImage: `linear-gradient(135deg, ${secondary} 0%, ${swatch.hex} 82%)`,
   };
 }
 
-/** Styling classes for dual brand origin micro-badges on wall cards. */
-export function getBrandBadgeClasses(badge: WallBrandBadgeRu): string {
-  switch (badge) {
-    case 'Кедр × Искони':
-      return 'border-cedar-amber/45 bg-cedar-amber/15 text-cedar-amber-bright';
-    case 'Завод Кедр':
-      return 'border-siberian-lichen/60 bg-siberian-lichen/20 text-[#B8D2BC]';
-    case 'Технология Искони':
-    default:
-      return 'border-timber-cream/18 bg-timber-cream/[0.06] text-frost-mist';
-  }
+/** Retained for compatibility — understated neutral text classes without pill color noise. */
+export function getBrandBadgeClasses(_badge: WallBrandBadgeRu): string {
+  return 'text-[#8C939B]';
 }
 
 export const SEASON_LABELS_RU: Readonly<Record<Season, string>> = {

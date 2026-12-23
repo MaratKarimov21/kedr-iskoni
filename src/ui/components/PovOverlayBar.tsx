@@ -1,4 +1,4 @@
-import { Eye, LogOut } from 'lucide-react';
+import { Fragment } from 'react';
 import { motion } from 'motion/react';
 import { getCatalogBlueprint } from '@/domain/blueprints';
 import { generateCustomBlueprint } from '@/domain/custom-generator';
@@ -23,54 +23,53 @@ export function PovOverlayBar() {
   return (
     <motion.div
       data-print="hide"
-      initial={{ opacity: 0, y: 18 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 16 }}
-      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      className="no-print glass-panel pointer-events-auto fixed bottom-5 left-1/2 z-30 flex w-[calc(100vw-2rem)] max-w-[760px] -translate-x-1/2 flex-wrap items-center justify-between gap-3 px-4 py-3"
+      exit={{ opacity: 0, y: 10 }}
+      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      className="no-print arch-sheet pointer-events-auto fixed bottom-5 left-1/2 z-30 flex w-[calc(100vw-2rem)] max-w-[720px] -translate-x-1/2 flex-wrap items-center justify-between gap-4 px-5 py-3"
     >
-      <div className="flex items-center gap-3">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-cedar-amber/45 bg-cedar-amber/15 text-cedar-amber-bright">
-          <Eye strokeWidth={1.5} className="h-4 w-4" />
-        </span>
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="font-serif text-base font-medium text-timber-cream">
-              {activePortal ? activePortal.labelRu : 'Взгляд от первого лица'}
-            </span>
-            <span className="metric-mono rounded-full border border-timber-cream/15 bg-timber-cream/[0.06] px-2 py-0.5 text-[10px] text-cedar-amber-bright">
-              Высота глаз 1.65 м
-            </span>
-          </div>
-          <p className="text-[11px] text-frost-mist">
-            {activePortal
-              ? `${blueprint.nameRu} · ${activePortal.subtitleRu}`
-              : `${blueprint.nameRu} · Панорамный обзор с роста человека`}
-          </p>
+      <div>
+        <div className="flex items-baseline gap-2.5">
+          <span className="font-serif text-[18px] font-medium text-[#EFECE6]">
+            {activePortal ? activePortal.labelRu : 'Ракурс человека'}
+          </span>
+          <span className="metric-mono text-[11px] text-[#8C939B]">отм. 1,65 м</span>
         </div>
+        <p className="text-[11.5px] text-[#8C939B]">
+          {activePortal
+            ? `${blueprint.nameRu} · ${activePortal.subtitleRu}`
+            : `${blueprint.nameRu} · Вид с высоты человеческого роста`}
+        </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        {portals.map((portal) => {
-          const isCurrent = activePortal?.id === portal.id;
-          return (
-            <button
-              key={portal.id}
-              type="button"
-              onClick={() => {
-                playDraftingTickSound();
-                enterPovPortal(portal.id, portal.floor);
-              }}
-              className={`rounded-xl border px-2.5 py-1.5 text-xs transition-all duration-200 ${
-                isCurrent
-                  ? 'border-cedar-amber/55 bg-cedar-amber/20 font-medium text-timber-cream'
-                  : 'border-timber-cream/10 bg-smoked-bark/65 text-frost-mist hover:border-timber-cream/25 hover:text-timber-cream'
-              }`}
-            >
-              {portal.labelRu}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center gap-3 text-[12px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {portals.map((portal, index) => {
+            const isCurrent = activePortal?.id === portal.id;
+            return (
+              <Fragment key={portal.id}>
+                {index > 0 && <span className="text-[#8C939B]/50">·</span>}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playDraftingTickSound();
+                    enterPovPortal(portal.id, portal.floor);
+                  }}
+                  className={`transition-colors ${
+                    isCurrent
+                      ? 'font-medium text-[#EFECE6] underline decoration-[#C4935F] underline-offset-4'
+                      : 'text-[#8C939B] hover:text-[#EFECE6]'
+                  }`}
+                >
+                  {portal.labelRu}
+                </button>
+              </Fragment>
+            );
+          })}
+        </div>
+
+        <span aria-hidden="true" className="h-3.5 w-px bg-white/12" />
 
         <button
           type="button"
@@ -78,10 +77,9 @@ export function PovOverlayBar() {
             playDraftingTickSound();
             exitPovPortal();
           }}
-          className="ml-1 flex items-center gap-1.5 rounded-xl border border-cedar-amber/55 bg-cedar-amber px-3 py-1.5 text-xs font-medium text-taiga-twilight transition-colors hover:bg-cedar-amber-bright"
+          className="rounded-md border border-white/12 bg-white/[0.05] px-3 py-1.5 text-[12px] font-medium text-[#EFECE6] transition-colors hover:bg-white/[0.1]"
         >
-          <LogOut strokeWidth={1.6} className="h-3.5 w-3.5" />
-          <span>Выйти к макету дома</span>
+          ← К макету
         </button>
       </div>
     </motion.div>

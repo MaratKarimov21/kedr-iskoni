@@ -58,15 +58,15 @@ function getRoomFillColor(room: RoomSpec, paper: boolean): string {
     return 'transparent';
   }
   if (room.isExterior || room.kind === 'terrace' || room.kind === 'porch' || room.kind === 'loggia') {
-    return paper ? '#F3ECE0' : 'rgba(217, 138, 60, 0.08)';
+    return paper ? '#F3EFE8' : 'rgba(196, 147, 95, 0.06)';
   }
   if (room.kind === 'sauna' || room.kind === 'washroom') {
-    return paper ? '#EDE0CE' : 'rgba(217, 138, 60, 0.14)';
+    return paper ? '#EFE8DC' : 'rgba(196, 147, 95, 0.1)';
   }
   if (room.kind === 'bathroom' || room.kind === 'boiler') {
-    return paper ? '#EDF1F3' : 'rgba(154, 165, 174, 0.09)';
+    return paper ? '#EFF2F3' : 'rgba(140, 147, 155, 0.08)';
   }
-  return paper ? '#FAF7F2' : 'rgba(242, 236, 225, 0.04)';
+  return paper ? '#FAF8F5' : 'rgba(239, 236, 230, 0.03)';
 }
 
 function WallAndOpeningsSvg({
@@ -92,7 +92,6 @@ function WallAndOpeningsSvg({
     wall.thicknessOverride ?? (wall.role === 'partition' ? 0.12 : 0.21);
   const halfT = thickness * 0.5;
 
-  // Pererub projection for exterior timber corners
   const extStart = wall.role === 'exterior' && wall.pererubStart ? 0.16 : 0;
   const extEnd = wall.role === 'exterior' && wall.pererubEnd ? 0.16 : 0;
 
@@ -103,18 +102,17 @@ function WallAndOpeningsSvg({
 
   const wallColor = paper
     ? wall.role === 'partition'
-      ? '#4A5158'
-      : '#1B2026'
+      ? '#4E555C'
+      : '#1A1E23'
     : wall.role === 'partition'
-      ? '#9AA5AE'
-      : '#F2ECE1';
+      ? '#8C939B'
+      : '#EFECE6';
 
-  const gapBgColor = paper ? '#FAF7F2' : '#0F151A';
-  const windowAccent = paper ? '#B86A22' : '#EDA958';
+  const gapBgColor = paper ? '#FAF8F5' : '#0D1014';
+  const windowAccent = paper ? '#8E6134' : '#C4935F';
 
   return (
     <g>
-      {/* Solid Structural Wall Stroke */}
       <line
         x1={x1}
         y1={z1}
@@ -125,7 +123,6 @@ function WallAndOpeningsSvg({
         strokeLinecap="square"
       />
 
-      {/* Analytical Openings Cutouts & Architectural Symbols */}
       {wall.openings.map((op) => {
         const opStart = Math.max(0, op.offsetAlongWall);
         const opEnd = Math.min(len, op.offsetAlongWall + op.width);
@@ -144,7 +141,6 @@ function WallAndOpeningsSvg({
 
         return (
           <g key={op.id}>
-            {/* Opening Clear Cutout */}
             <line
               x1={sx}
               y1={sz}
@@ -155,7 +151,6 @@ function WallAndOpeningsSvg({
               strokeLinecap="butt"
             />
 
-            {/* Jamb End Ticks */}
             <line
               x1={sx - nx * halfT}
               y1={sz - nz * halfT}
@@ -196,14 +191,13 @@ function WallAndOpeningsSvg({
 
             {isDoor && (
               <>
-                {/* Door Leaf & Quarter-Circle Swing Arc */}
                 <line
                   x1={sx}
                   y1={sz}
                   x2={sx + nx * Math.min(0.85, spanW * 0.85)}
                   y2={sz + nz * Math.min(0.85, spanW * 0.85)}
                   stroke={windowAccent}
-                  strokeWidth={0.038}
+                  strokeWidth={0.036}
                 />
                 <path
                   d={`M ${ex} ${ez} Q ${ex + nx * Math.min(0.7, spanW * 0.7)} ${
@@ -213,7 +207,7 @@ function WallAndOpeningsSvg({
                   }`}
                   fill="none"
                   stroke={windowAccent}
-                  strokeWidth={0.024}
+                  strokeWidth={0.022}
                   strokeDasharray="0.1 0.08"
                 />
               </>
@@ -226,7 +220,7 @@ function WallAndOpeningsSvg({
                 x2={ex}
                 y2={ez}
                 stroke={wallColor}
-                strokeWidth={0.028}
+                strokeWidth={0.026}
                 strokeDasharray="0.14 0.12"
               />
             )}
@@ -258,29 +252,29 @@ function SingleFloorCadSvg({
   const vbW = bounds.maxX - bounds.minX + padLeft + padRight;
   const vbH = bounds.maxZ - bounds.minZ + padTop + padBottom;
 
-  const axisColor = paper ? '#646E78' : 'rgba(242, 236, 225, 0.45)';
-  const dimTextColor = paper ? '#1C2228' : '#EDA958';
-  const roomTitleColor = paper ? '#161B20' : '#F2ECE1';
-  const roomAreaColor = paper ? '#9A5414' : '#EDA958';
-  const haloColor = paper ? '#FAF7F2' : '#0D1318';
+  const axisColor = paper ? '#6C737A' : 'rgba(239, 236, 230, 0.4)';
+  const dimTextColor = paper ? '#1A1E23' : '#C4935F';
+  const roomTitleColor = paper ? '#181C20' : '#EFECE6';
+  const roomAreaColor = paper ? '#785027' : '#C4935F';
+  const haloColor = paper ? '#FAF8F5' : '#0D1014';
 
   const dimHorizY = bounds.minZ - 0.85;
   const dimVertX = bounds.minX - 0.9;
 
   return (
     <div
-      className={`flex flex-col rounded-xl border p-3 ${
+      className={`flex flex-col rounded-lg border p-3.5 ${
         paper
-          ? 'border-[#D5CFC2] bg-[#FAF7F2] text-[#181D22]'
-          : 'border-timber-cream/12 bg-[#0D1318] text-timber-cream'
+          ? 'border-[#D8D3CA] bg-[#FAF8F5] text-[#181C20]'
+          : 'border-white/[0.08] bg-[#0D1014] text-[#EFECE6]'
       }`}
     >
-      <div className="mb-2 flex items-center justify-between border-b border-current/10 pb-1.5">
-        <span className="font-serif text-sm font-semibold">
-          План {floor.level}-го этажа (отм. +{formatDecimalRu(floor.elevationY, 2)} м)
+      <div className="mb-2 flex items-baseline justify-between border-b border-current/10 pb-1.5">
+        <span className="font-serif text-[15px] font-medium">
+          План {floor.level} этажа (отм. +{formatDecimalRu(floor.elevationY, 2)} м)
         </span>
-        <span className="metric-mono text-[10px] opacity-75">
-          H стен {formatDecimalRu(floor.wallHeight, 2)} м
+        <span className="metric-mono text-[10.5px] opacity-70">
+          высота стен {formatDecimalRu(floor.wallHeight, 2)} м
         </span>
       </div>
 
@@ -302,13 +296,12 @@ function SingleFloorCadSvg({
               y1="0.17"
               x2="0.35"
               y2="0.17"
-              stroke={paper ? 'rgba(130, 95, 52, 0.24)' : 'rgba(237, 169, 88, 0.16)'}
+              stroke={paper ? 'rgba(120, 92, 56, 0.2)' : 'rgba(196, 147, 95, 0.16)'}
               strokeWidth="0.025"
             />
           </pattern>
         </defs>
 
-        {/* Floor 1 Terrace Decks OR Floor 2 Reference Lower Footprint */}
         {floor.level === 1 ? (
           blueprint.foundation.terraceFootprints.map((terrace) => (
             <g key={terrace.id}>
@@ -330,7 +323,6 @@ function SingleFloorCadSvg({
           />
         )}
 
-        {/* Room Polygons */}
         {floor.rooms.map((room) => (
           <g key={room.id}>
             <polygon
@@ -364,7 +356,6 @@ function SingleFloorCadSvg({
           </g>
         ))}
 
-        {/* Staircases with Step Treads */}
         {floor.stairs.map((stair) => {
           const treads = Array.from({ length: Math.min(14, stair.stepsCount) });
           return (
@@ -379,7 +370,7 @@ function SingleFloorCadSvg({
                 y={0}
                 width={stair.totalWidth}
                 height={stair.totalDepth}
-                fill={paper ? '#EFEAE0' : 'rgba(242, 236, 225, 0.08)'}
+                fill={paper ? '#EFECE5' : 'rgba(239, 236, 230, 0.06)'}
                 stroke={axisColor}
                 strokeWidth={0.035}
               />
@@ -401,7 +392,6 @@ function SingleFloorCadSvg({
           );
         })}
 
-        {/* Guardrails / Balustrades */}
         {floor.railings.map((rail) => (
           <line
             key={rail.id}
@@ -410,17 +400,15 @@ function SingleFloorCadSvg({
             x2={rail.end[0]}
             y2={rail.end[1]}
             stroke={axisColor}
-            strokeWidth={0.06}
+            strokeWidth={0.055}
             strokeDasharray={rail.isInterior ? '0.12 0.08' : undefined}
           />
         ))}
 
-        {/* Structural Walls & Window/Door Ticks */}
         {floor.walls.map((wall) => (
           <WallAndOpeningsSvg key={wall.id} wall={wall} paper={paper} />
         ))}
 
-        {/* Porch & Terrace Timber Columns */}
         {floor.columns.map((col) => (
           <rect
             key={col.id}
@@ -428,11 +416,10 @@ function SingleFloorCadSvg({
             y={col.position[1] - col.sectionSize * 0.5}
             width={col.sectionSize}
             height={col.sectionSize}
-            fill={paper ? '#1B2026' : '#EDA958'}
+            fill={paper ? '#1A1E23' : '#C4935F'}
           />
         ))}
 
-        {/* Room Names & m² Area Labels */}
         {floor.rooms.map((room) => {
           const area = room.displayAreaM2 ?? room.declaredAreaM2;
           const [lx, lz] = room.labelPosition;
@@ -446,8 +433,8 @@ function SingleFloorCadSvg({
                 stroke={haloColor}
                 strokeWidth={0.11}
                 paintOrder="stroke"
-                fontSize="0.34"
-                fontWeight="600"
+                fontSize="0.33"
+                fontWeight="500"
                 fontFamily="var(--font-sans)"
               >
                 {room.nameRu}
@@ -455,14 +442,14 @@ function SingleFloorCadSvg({
               {area > 0 && (
                 <text
                   x={lx}
-                  y={lz + 0.32}
+                  y={lz + 0.31}
                   textAnchor="middle"
                   fill={roomAreaColor}
                   stroke={haloColor}
                   strokeWidth={0.11}
                   paintOrder="stroke"
-                  fontSize="0.32"
-                  fontWeight="600"
+                  fontSize="0.31"
+                  fontWeight="500"
                   fontFamily="var(--font-mono)"
                 >
                   {formatDecimalRu(area, 1)} м²
@@ -472,7 +459,7 @@ function SingleFloorCadSvg({
           );
         })}
 
-        {/* Outer Horizontal CAD Dimension Line (overallWidthM) */}
+        {/* Horizontal CAD Dimension Line */}
         <g>
           <line
             x1={bounds.minX}
@@ -498,14 +485,13 @@ function SingleFloorCadSvg({
             stroke={axisColor}
             strokeWidth={0.03}
           />
-          {/* 45° Architectural CAD Serif Ticks */}
           <line
             x1={bounds.minX - 0.12}
             y1={dimHorizY + 0.12}
             x2={bounds.minX + 0.12}
             y2={dimHorizY - 0.12}
             stroke={dimTextColor}
-            strokeWidth={0.045}
+            strokeWidth={0.04}
           />
           <line
             x1={bounds.maxX - 0.12}
@@ -513,22 +499,22 @@ function SingleFloorCadSvg({
             x2={bounds.maxX + 0.12}
             y2={dimHorizY - 0.12}
             stroke={dimTextColor}
-            strokeWidth={0.045}
+            strokeWidth={0.04}
           />
           <text
             x={(bounds.minX + bounds.maxX) * 0.5}
             y={dimHorizY - 0.16}
             textAnchor="middle"
             fill={dimTextColor}
-            fontSize="0.38"
-            fontWeight="600"
+            fontSize="0.36"
+            fontWeight="500"
             fontFamily="var(--font-mono)"
           >
             {formatDecimalRu(blueprint.specs.overallWidthM, 2)} м
           </text>
         </g>
 
-        {/* Outer Vertical CAD Dimension Line (overallDepthM) */}
+        {/* Vertical CAD Dimension Line */}
         <g>
           <line
             x1={bounds.minX - 0.25}
@@ -560,7 +546,7 @@ function SingleFloorCadSvg({
             x2={dimVertX + 0.12}
             y2={bounds.minZ - 0.12}
             stroke={dimTextColor}
-            strokeWidth={0.045}
+            strokeWidth={0.04}
           />
           <line
             x1={dimVertX - 0.12}
@@ -568,15 +554,15 @@ function SingleFloorCadSvg({
             x2={dimVertX + 0.12}
             y2={bounds.maxZ - 0.12}
             stroke={dimTextColor}
-            strokeWidth={0.045}
+            strokeWidth={0.04}
           />
           <text
             x={dimVertX - 0.2}
             y={(bounds.minZ + bounds.maxZ) * 0.5}
             textAnchor="middle"
             fill={dimTextColor}
-            fontSize="0.38"
-            fontWeight="600"
+            fontSize="0.36"
+            fontWeight="500"
             fontFamily="var(--font-mono)"
             transform={`rotate(-90 ${dimVertX - 0.2} ${(bounds.minZ + bounds.maxZ) * 0.5})`}
           >
@@ -584,16 +570,15 @@ function SingleFloorCadSvg({
           </text>
         </g>
 
-        {/* Street Orientation Footer Note */}
         <text
           x={(bounds.minX + bounds.maxX) * 0.5}
           y={bounds.maxZ + 0.78}
           textAnchor="middle"
           fill={axisColor}
-          fontSize="0.3"
-          fontFamily="var(--font-mono)"
+          fontSize="0.28"
+          fontFamily="var(--font-sans)"
         >
-          ▲ ГЛАВНЫЙ ВХОД СО СТОРОНЫ УЛИЦЫ
+          ↑ Главный фасад со стороны улицы
         </text>
       </svg>
     </div>
@@ -606,7 +591,7 @@ export function BlueprintSvgPlan({ blueprint, theme = 'dark' }: BlueprintSvgPlan
   const colsClass = blueprint.floors.length > 1 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1';
 
   return (
-    <div className={`grid gap-3 ${colsClass}`}>
+    <div className={`grid gap-3.5 ${colsClass}`}>
       {blueprint.floors.map((floor) => (
         <SingleFloorCadSvg
           key={floor.level}

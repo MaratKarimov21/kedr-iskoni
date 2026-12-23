@@ -17,9 +17,11 @@ import {
 } from './hooks/useActiveHouseContext';
 
 /**
- * Editorial HUD overlay root for «Кедр × Искони».
- * Keeps 85%+ of the 3D snowy evening viewport unobstructed (`pointer-events-none` root,
- * `pointer-events-auto` only on compact floating `.glass-panel` controls and modals).
+ * Architectural HUD root for «Кедр × Искони».
+ * Guarantees a zero-collision viewport grid:
+ * - Single 52px TopBrandBar (`top-0 h-[52px]`) with anchored Insolation popover
+ * - Right 356px Architectural Sheet (`top-[64px] right-4 bottom-4 w-[356px]`)
+ * - Bottom 60px Price & Stage Ledger (`left-4 bottom-4 lg:right-[384px]`, 12px clear of right sheet)
  */
 export function HudRoot() {
   const mode = useSceneStore((s) => s.mode);

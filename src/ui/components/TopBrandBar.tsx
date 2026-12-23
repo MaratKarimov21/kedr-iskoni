@@ -1,42 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Compass, Link2, Sparkles, Volume2, VolumeX } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { SEASONS, TIMES_OF_DAY } from '@/contracts';
 import type { CatalogHouseId } from '@/contracts';
 import { playDraftingTickSound, playWoodClickSound } from '@/engine/audio';
 import { useSceneStore } from '@/store';
 import { isCustomPlotMode } from '../hooks/useActiveHouseContext';
-import { copyTextToClipboard } from '../utils/formatters';
+import {
+  SEASON_LABELS_RU,
+  TIME_OF_DAY_LABELS_RU,
+  copyTextToClipboard,
+  formatSunTimeRu,
+} from '../utils/formatters';
 
 const CATALOG_NAV_ITEMS: readonly {
   readonly id: CatalogHouseId;
   readonly labelRu: string;
-  readonly areaRu: string;
-  readonly hitBadge?: boolean;
+  readonly areaNumber: string;
 }[] = [
-  { id: 'begonia', labelRu: 'Бегония', areaRu: '76 м²', hitBadge: true },
-  { id: 'acacia', labelRu: 'Акация', areaRu: '119 м²' },
-  { id: 'junko', labelRu: 'Юнко', areaRu: '180 м²' },
+  { id: 'begonia', labelRu: 'Бегония', areaNumber: '76' },
+  { id: 'acacia', labelRu: 'Акация', areaNumber: '119' },
+  { id: 'junko', labelRu: 'Юнко', areaNumber: '180' },
 ];
 
 export function TopBrandBar() {
   const mode = useSceneStore((s) => s.mode);
   const selectedHouseId = useSceneStore((s) => s.selectedHouseId);
+  const season = useSceneStore((s) => s.season);
+  const timeOfDay = useSceneStore((s) => s.timeOfDay);
+  const sunHour = useSceneStore((s) => s.sunHour);
+  const sunCompassOpen = useSceneStore((s) => s.sunCompassOpen);
   const soundEnabled = useSceneStore((s) => s.soundEnabled);
 
   const enterStreetOverview = useSceneStore((s) => s.enterStreetOverview);
   const selectShowcaseHouse = useSceneStore((s) => s.selectShowcaseHouse);
   const enterCustomBuilder = useSceneStore((s) => s.enterCustomBuilder);
   const setHoveredHouseId = useSceneStore((s) => s.setHoveredHouseId);
+  const setSeason = useSceneStore((s) => s.setSeason);
+  const setTimeOfDay = useSceneStore((s) => s.setTimeOfDay);
+  const toggleSunCompass = useSceneStore((s) => s.toggleSunCompass);
   const toggleSound = useSceneStore((s) => s.toggleSound);
   const getShareableUrl = useSceneStore((s) => s.getShareableUrl);
 
-  const [shareToastOpen, setShareToastOpen] = useState(false);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
-      if (toastTimerRef.current !== null) {
-        clearTimeout(toastTimerRef.current);
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
       }
     };
   }, []);
@@ -50,13 +60,13 @@ export function TopBrandBar() {
     }
     await copyTextToClipboard(shareUrl);
 
-    setShareToastOpen(true);
-    if (toastTimerRef.current !== null) {
-      clearTimeout(toastTimerRef.current);
+    setCopied(true);
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
     }
-    toastTimerRef.current = setTimeout(() => {
-      setShareToastOpen(false);
-    }, 3200);
+    timerRef.current = setTimeout(() => {
+      setCopied(false);
+    }, 2600);
   }, [getShareableUrl]);
 
   const isCustomActive = isCustomPlotMode(mode);
@@ -65,193 +75,237 @@ export function TopBrandBar() {
   return (
     <header
       data-print="hide"
-      className="no-print pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col items-center px-3 pt-3 sm:px-4"
+      className="no-print arch-topbar pointer-events-auto fixed inset-x-0 top-0 z-30 flex h-[52px] items-center justify-between gap-4 px-4 lg:px-5"
     >
-      <div className="flex w-full items-center justify-between gap-2.5">
-        {/* Left: Dual Brand Lockup */}
+      {/* Left: Quiet Architectural Wordmark */}
+      <button
+        type="button"
+        onClick={() => {
+          playDraftingTickSound();
+          enterStreetOverview();
+        }}
+        className="group flex shrink-0 items-center gap-2.5 text-left transition-opacity hover:opacity-85"
+        title="Панорама Кедрового квартала"
+      >
+        <span className="font-serif text-[15px] font-medium tracking-[0.14em] text-[#EFECE6] sm:text-[16px]">
+          <span>КЕДР</span>
+          <span className="mx-1.5 text-[#C4935F]">×</span>
+          <span>ИСКОНИ</span>
+        </span>
+        <span aria-hidden="true" className="hidden h-3.5 w-px bg-white/14 sm:inline-block" />
+        <span className="hidden text-[11.5px] text-[#8C939B] sm:inline">с 1995</span>
+      </button>
+
+      {/* Center: Typographic Navigation with 1.5px Active Indicator */}
+      <nav
+        aria-label="Навигация по кварталу и проектам"
+        className="no-scrollbar flex h-full items-center gap-4 overflow-x-auto sm:gap-6"
+      >
         <button
           type="button"
           onClick={() => {
             playDraftingTickSound();
             enterStreetOverview();
           }}
-          className="glass-panel pointer-events-auto group flex shrink-0 items-center gap-3 px-3.5 py-2 text-left transition-colors duration-200 hover:border-cedar-amber/40"
-          title="Вернуться к панораме Кедрового квартала"
+          className={`relative flex h-full shrink-0 items-center text-[13px] transition-colors ${
+            isOverviewActive
+              ? 'font-medium text-[#EFECE6]'
+              : 'text-[#8C939B] hover:text-[#EFECE6]'
+          }`}
         >
-          <span
-            aria-hidden="true"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-cedar-amber/35 bg-cedar-amber/12 text-cedar-amber-bright transition-transform duration-300 group-hover:scale-105"
-          >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none">
-              <path
-                d="M12 3L5 11.2H9.2L5.8 16.5H10.5V21H13.5V16.5H18.2L14.8 11.2H19L12 3Z"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
-          <div className="leading-tight">
-            <div className="flex items-center gap-1.5 font-serif text-[15px] font-semibold tracking-[0.14em] text-timber-cream sm:text-base">
-              <span>КЕДР</span>
-              <span className="text-cedar-amber-bright">×</span>
-              <span>ИСКОНИ</span>
-            </div>
-            <p className="hidden text-[10px] tracking-[0.06em] text-frost-mist xl:block">
-              С 1995 · Завод клееного бруса и кедра
-            </p>
-          </div>
+          <span>Квартал</span>
+          {isOverviewActive && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-[1.5px] bg-[#EFECE6]"
+            />
+          )}
         </button>
 
-        {/* Center: Navigation Pill Bar */}
-        <nav
-          aria-label="Навигация по кварталу и проектам"
-          className="glass-panel no-scrollbar pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto p-1"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              playDraftingTickSound();
-              enterStreetOverview();
-            }}
-            className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-all duration-200 ${
-              isOverviewActive
-                ? 'bg-timber-cream/14 text-timber-cream shadow-inner'
-                : 'text-frost-mist hover:bg-timber-cream/[0.06] hover:text-timber-cream'
-            }`}
-          >
-            <Compass strokeWidth={1.5} className="h-3.5 w-3.5 text-cedar-amber-bright" />
-            <span>Квартал</span>
-          </button>
-
-          <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-timber-cream/10" />
-
-          {CATALOG_NAV_ITEMS.map((item) => {
-            const isActive = !isOverviewActive && !isCustomActive && selectedHouseId === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onMouseEnter={() => setHoveredHouseId(item.id)}
-                onMouseLeave={() => setHoveredHouseId(null)}
-                onClick={() => {
-                  playWoodClickSound();
-                  selectShowcaseHouse(item.id);
-                }}
-                className={`flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs transition-all duration-200 ${
-                  isActive
-                    ? 'border border-cedar-amber/45 bg-cedar-amber/18 font-medium text-timber-cream'
-                    : 'border border-transparent text-timber-cream/85 hover:bg-timber-cream/[0.06] hover:text-timber-cream'
+        {CATALOG_NAV_ITEMS.map((item) => {
+          const isActive = !isOverviewActive && !isCustomActive && selectedHouseId === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onMouseEnter={() => setHoveredHouseId(item.id)}
+              onMouseLeave={() => setHoveredHouseId(null)}
+              onClick={() => {
+                playWoodClickSound();
+                selectShowcaseHouse(item.id);
+              }}
+              className={`relative flex h-full shrink-0 items-center gap-1.5 text-[13px] transition-colors ${
+                isActive
+                  ? 'font-medium text-[#EFECE6]'
+                  : 'text-[#8C939B] hover:text-[#EFECE6]'
+              }`}
+            >
+              <span>{item.labelRu}</span>
+              <span
+                className={`metric-mono text-[11.5px] ${
+                  isActive ? 'text-[#EFECE6]/80' : 'text-[#8C939B]/75'
                 }`}
               >
-                <span>{item.labelRu}</span>
-                <span className="metric-mono text-[11px] text-frost-mist">· {item.areaRu}</span>
-                {item.hitBadge && (
-                  <span className="metric-mono rounded-full border border-cedar-amber/45 bg-cedar-amber/20 px-1.5 py-0.2 text-[9px] font-semibold tracking-[0.1em] text-cedar-amber-bright">
-                    ХИТ
-                  </span>
-                )}
+                {item.areaNumber}
+              </span>
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 h-[1.5px] bg-[#EFECE6]"
+                />
+              )}
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onMouseEnter={() => setHoveredHouseId('custom')}
+          onMouseLeave={() => setHoveredHouseId(null)}
+          onClick={() => {
+            playWoodClickSound();
+            enterCustomBuilder();
+          }}
+          className={`relative flex h-full shrink-0 items-center text-[13px] transition-colors ${
+            isCustomActive
+              ? 'font-medium text-[#EFECE6]'
+              : 'text-[#8C939B] hover:text-[#EFECE6]'
+          }`}
+        >
+          <span>Индивидуальный проект</span>
+          {isCustomActive && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-[1.5px] bg-[#EFECE6]"
+            />
+          )}
+        </button>
+      </nav>
+
+      {/* Right: Integrated Environment & Utility Strip */}
+      <div className="flex shrink-0 items-center gap-2">
+        {/* Seasons Segmented Control */}
+        <div
+          role="group"
+          aria-label="Сезон года"
+          className="hidden items-center rounded-md bg-white/[0.03] p-0.5 xl:flex"
+        >
+          {SEASONS.map((s) => {
+            const active = season === s;
+            return (
+              <button
+                key={s}
+                type="button"
+                onClick={() => {
+                  playDraftingTickSound();
+                  setSeason(s);
+                }}
+                className={`rounded-[5px] px-2 py-1 text-[11.5px] transition-colors ${
+                  active
+                    ? 'bg-white/[0.09] font-medium text-[#EFECE6]'
+                    : 'text-[#8C939B] hover:text-[#EFECE6]'
+                }`}
+              >
+                {SEASON_LABELS_RU[s]}
               </button>
             );
           })}
-
-          <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-timber-cream/10" />
-
-          <button
-            type="button"
-            onMouseEnter={() => setHoveredHouseId('custom')}
-            onMouseLeave={() => setHoveredHouseId(null)}
-            onClick={() => {
-              playWoodClickSound();
-              enterCustomBuilder();
-            }}
-            className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-all duration-200 ${
-              isCustomActive
-                ? 'amber-glow border-cedar-amber-bright bg-cedar-amber text-taiga-twilight'
-                : 'border-cedar-amber/55 bg-cedar-amber/14 text-cedar-amber-bright hover:border-cedar-amber-bright hover:bg-cedar-amber/24'
-            }`}
-          >
-            <Sparkles strokeWidth={1.5} className="h-3.5 w-3.5" />
-            <span>Участок №4 · Свой дом</span>
-          </button>
-        </nav>
-
-        {/* Right: Utilities (Share 3D URL + Procedural Soundscape) */}
-        <div className="glass-panel pointer-events-auto flex shrink-0 items-center gap-1 p-1">
-          <button
-            type="button"
-            onClick={handleCopyShareLink}
-            className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs text-timber-cream/90 transition-colors hover:bg-timber-cream/[0.08] hover:text-timber-cream"
-            title="Скопировать прямую ссылку на текущую 3D-конфигурацию"
-          >
-            {shareToastOpen ? (
-              <Check strokeWidth={1.6} className="h-3.5 w-3.5 text-cedar-amber-bright" />
-            ) : (
-              <Link2 strokeWidth={1.5} className="h-3.5 w-3.5 text-cedar-amber-bright" />
-            )}
-            <span className="hidden md:inline">3D-ссылка</span>
-          </button>
-
-          <span aria-hidden="true" className="h-4 w-px bg-timber-cream/10" />
-
-          <button
-            type="button"
-            onClick={() => toggleSound()}
-            aria-pressed={soundEnabled}
-            className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs transition-colors ${
-              soundEnabled
-                ? 'bg-cedar-amber/16 text-cedar-amber-bright'
-                : 'text-frost-mist hover:bg-timber-cream/[0.08] hover:text-timber-cream'
-            }`}
-            title={
-              soundEnabled
-                ? 'Выключить атмосферу квартала и тактильный звук кедра'
-                : 'Включить зимний воздух, камин и акустику дерева'
-            }
-          >
-            {soundEnabled ? (
-              <span className="flex h-3.5 items-end gap-[2px]" aria-hidden="true">
-                <motion.span
-                  animate={{ height: ['35%', '95%', '45%'] }}
-                  transition={{ duration: 0.9, repeat: Infinity, ease: 'easeInOut' }}
-                  className="w-[2px] rounded-full bg-cedar-amber-bright"
-                />
-                <motion.span
-                  animate={{ height: ['90%', '40%', '100%'] }}
-                  transition={{ duration: 0.75, repeat: Infinity, ease: 'easeInOut' }}
-                  className="w-[2px] rounded-full bg-cedar-amber-bright"
-                />
-                <motion.span
-                  animate={{ height: ['50%', '85%', '35%'] }}
-                  transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut' }}
-                  className="w-[2px] rounded-full bg-cedar-amber-bright"
-                />
-              </span>
-            ) : (
-              <VolumeX strokeWidth={1.5} className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden sm:inline">Звук</span>
-            {soundEnabled && <Volume2 strokeWidth={1.5} className="hidden h-3 w-3 lg:inline" />}
-          </button>
         </div>
-      </div>
 
-      {/* Floating Editorial Toast for Shareable 3D Link */}
-      <AnimatePresence>
-        {shareToastOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -10, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            role="status"
-            className="glass-panel pointer-events-auto mt-2.5 flex items-center gap-2 border-cedar-amber/45 px-4 py-2 text-xs text-timber-cream"
-          >
-            <Check strokeWidth={1.6} className="h-3.5 w-3.5 text-cedar-amber-bright" />
-            <span>Ссылка на вашу 3D-конфигурацию скопирована</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        <span aria-hidden="true" className="hidden h-3.5 w-px bg-white/10 xl:inline-block" />
+
+        {/* Time of Day Segmented Control */}
+        <div
+          role="group"
+          aria-label="Время суток"
+          className="hidden items-center rounded-md bg-white/[0.03] p-0.5 lg:flex"
+        >
+          {TIMES_OF_DAY.map((t) => {
+            const active = timeOfDay === t;
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() => {
+                  playDraftingTickSound();
+                  setTimeOfDay(t);
+                }}
+                className={`rounded-[5px] px-2 py-1 text-[11.5px] transition-colors ${
+                  active
+                    ? 'bg-white/[0.09] font-medium text-[#EFECE6]'
+                    : 'text-[#8C939B] hover:text-[#EFECE6]'
+                }`}
+              >
+                {TIME_OF_DAY_LABELS_RU[t]}
+              </button>
+            );
+          })}
+        </div>
+
+        <span aria-hidden="true" className="hidden h-3.5 w-px bg-white/10 lg:inline-block" />
+
+        {/* Insolation Popover Trigger */}
+        <button
+          type="button"
+          onClick={() => {
+            playDraftingTickSound();
+            toggleSunCompass();
+          }}
+          aria-expanded={sunCompassOpen}
+          className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors ${
+            sunCompassOpen
+              ? 'bg-white/[0.1] font-medium text-[#EFECE6]'
+              : 'text-[#8C939B] hover:bg-white/[0.05] hover:text-[#EFECE6]'
+          }`}
+          title="Инсоляция дома и ориентация участка по сторонам света"
+        >
+          <span>Инсоляция</span>
+          <span className="metric-mono hidden text-[11px] text-[#8C939B] 2xl:inline">
+            {formatSunTimeRu(sunHour)}
+          </span>
+        </button>
+
+        <span aria-hidden="true" className="h-3.5 w-px bg-white/10" />
+
+        {/* Sound Toggle */}
+        <button
+          type="button"
+          onClick={() => toggleSound()}
+          aria-pressed={soundEnabled}
+          className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors ${
+            soundEnabled
+              ? 'bg-white/[0.08] font-medium text-[#EFECE6]'
+              : 'text-[#8C939B] hover:bg-white/[0.05] hover:text-[#EFECE6]'
+          }`}
+          title={
+            soundEnabled
+              ? 'Выключить акустическую атмосферу участка'
+              : 'Включить акустическую атмосферу участка'
+          }
+        >
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 rounded-full transition-colors ${
+              soundEnabled ? 'bg-[#C4935F]' : 'bg-white/20'
+            }`}
+          />
+          <span className="hidden sm:inline">Звук</span>
+        </button>
+
+        {/* Shareable #cfg=... Link */}
+        <button
+          type="button"
+          onClick={handleCopyShareLink}
+          className={`rounded-md px-2 py-1 text-[12px] transition-colors ${
+            copied
+              ? 'bg-white/[0.09] font-medium text-[#EFECE6]'
+              : 'text-[#8C939B] hover:bg-white/[0.05] hover:text-[#EFECE6]'
+          }`}
+          title="Скопировать прямую ссылку на текущую 3D-конфигурацию"
+        >
+          {copied ? 'Скопировано' : 'Поделиться'}
+        </button>
+      </div>
     </header>
   );
 }

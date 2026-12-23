@@ -1,4 +1,3 @@
-import { Check } from 'lucide-react';
 import type {
   FacadeColorId,
   FloorLevel,
@@ -25,7 +24,7 @@ import {
   buildWallGrainSwatchStyle,
   formatDecimalRu,
   formatShrinkageRu,
-  getBrandBadgeClasses,
+  formatWallPriceDeltaLabel,
 } from '../utils/formatters';
 
 interface WallSystemSelectorProps {
@@ -34,15 +33,20 @@ interface WallSystemSelectorProps {
   readonly compact?: boolean;
 }
 
-export function WallSystemSelector({ value, onChange, compact = false }: WallSystemSelectorProps) {
+/**
+ * Clean vertical architectural wall specification list divided by 1px hairlines.
+ * Selected row uses a 2px brushed-bronze (#C4935F) left indicator bar.
+ */
+export function WallSystemSelector({ value, onChange }: WallSystemSelectorProps) {
   return (
-    <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Стеновая технология">
+    <div
+      role="radiogroup"
+      aria-label="Конструкция стен"
+      className="divide-y divide-white/[0.07] border-y border-white/[0.08]"
+    >
       {WALL_SYSTEM_LIST.map((wall) => {
         const selected = wall.id === value;
-        const multLabel =
-          Math.abs(wall.priceMultiplier - 1) < 0.001
-            ? '1,00× База'
-            : `${wall.priceMultiplier.toFixed(2).replace('.', ',')}×`;
+        const deltaLabel = formatWallPriceDeltaLabel(wall.priceMultiplier);
 
         return (
           <button
@@ -54,62 +58,51 @@ export function WallSystemSelector({ value, onChange, compact = false }: WallSys
               playWoodClickSound();
               onChange(wall.id);
             }}
-            className={`group flex items-stretch gap-2.5 rounded-xl border p-2 text-left transition-all duration-200 ${
-              selected
-                ? 'border-cedar-amber/65 bg-cedar-amber/14 shadow-[inset_0_1px_0_rgba(237,169,88,0.18)]'
-                : 'border-timber-cream/10 bg-smoked-bark/55 hover:border-timber-cream/25 hover:bg-smoked-bark/85'
+            className={`group relative flex w-full items-center gap-3 py-2.5 pl-3 pr-1.5 text-left transition-colors ${
+              selected ? 'bg-white/[0.04]' : 'hover:bg-white/[0.025]'
             }`}
           >
-            {/* Procedural Wood-Grain / CLT Swatch */}
-            <div
+            {selected && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-1.5 left-0 top-1.5 w-[2px] bg-[#C4935F]"
+              />
+            )}
+
+            {/* 28×28px Realistic Endgrain / CLT Lamella Swatch */}
+            <span
               aria-hidden="true"
               style={buildWallGrainSwatchStyle(wall.woodSpecies, wall.constructionMode)}
-              className={`relative flex w-10 shrink-0 flex-col justify-between overflow-hidden rounded-lg border ${
-                selected ? 'border-cedar-amber-bright/70' : 'border-black/35'
-              } ${compact ? 'min-h-[44px]' : 'min-h-[50px]'}`}
-            >
-              <span className="metric-mono bg-black/45 px-1 py-0.5 text-center text-[8px] font-semibold tracking-wider text-timber-cream">
-                {Math.round(wall.thicknessM * 1000)}
-              </span>
-              {selected && (
-                <span className="m-auto flex h-4 w-4 items-center justify-center rounded-full bg-taiga-twilight/80 text-cedar-amber-bright">
-                  <Check strokeWidth={2} className="h-2.5 w-2.5" />
-                </span>
-              )}
-            </div>
+              className={`h-7 w-7 shrink-0 rounded-[4px] border transition-colors ${
+                selected ? 'border-white/35' : 'border-white/14 group-hover:border-white/25'
+              }`}
+            />
 
+            {/* Clean Name + 1-Line Plain Subtitle (Zero Badges) */}
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <span
-                  className={`rounded-full border px-1.5 py-0.2 text-[9px] font-medium tracking-[0.04em] ${getBrandBadgeClasses(
-                    wall.brandBadgeRu,
-                  )}`}
-                >
-                  {wall.brandBadgeRu}
-                </span>
-                <span
-                  className={`metric-mono text-[10px] font-medium ${
-                    selected ? 'text-cedar-amber-bright' : 'text-frost-mist'
-                  }`}
-                >
-                  {multLabel}
-                </span>
-              </div>
-
-              <div className="mt-1 text-xs font-medium leading-snug text-timber-cream">
+              <div
+                className={`truncate text-[12.5px] leading-snug ${
+                  selected
+                    ? 'font-medium text-[#EFECE6]'
+                    : 'text-[#EFECE6]/90 group-hover:text-[#EFECE6]'
+                }`}
+              >
                 {wall.labelRu}
               </div>
-
-              <div className="metric-mono mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] text-frost-mist">
-                <span className="text-timber-cream/90">
-                  R = {formatDecimalRu(wall.thermalResistanceR, 1)}
-                </span>
-                <span>усадка {formatShrinkageRu(wall.shrinkagePercent)}</span>
-                <span>
-                  {wall.constructionMode === 'clt_panels' ? 'угол CLT' : 'перерубы'}
-                </span>
+              <div className="mt-0.5 truncate text-[11px] text-[#8C939B]">
+                {wall.brandBadgeRu} · R {formatDecimalRu(wall.thermalResistanceR, 1)} · усадка{' '}
+                {formatShrinkageRu(wall.shrinkagePercent)}
               </div>
             </div>
+
+            {/* Tabular Price Delta or База */}
+            <span
+              className={`metric-mono shrink-0 text-[12px] ${
+                selected ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B]'
+              }`}
+            >
+              {deltaLabel}
+            </span>
           </button>
         );
       })}
@@ -147,14 +140,14 @@ export function ColorFinishControls({
   const activeTrim = TRIM_COLOR_LIST.find((c) => c.id === trimColor);
 
   return (
-    <div className="flex flex-col gap-3.5">
-      {/* Facade Timber Stain */}
+    <div className="space-y-4">
+      {/* Facade Stain Swatches */}
       <div>
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-frost-mist">Лессирующее масло фасада</span>
-          <span className="font-medium text-timber-cream">{activeFacade?.labelRu}</span>
+        <div className="flex items-baseline justify-between gap-2 text-[12px]">
+          <span className="text-[#8C939B]">Фасад</span>
+          <span className="text-[#EFECE6]">{activeFacade?.labelRu}</span>
         </div>
-        <div className="mt-1.5 grid grid-cols-5 gap-1.5">
+        <div className="mt-2 flex items-center gap-2.5">
           {FACADE_COLOR_LIST.map((swatch) => {
             const active = swatch.id === facadeColor;
             return (
@@ -165,42 +158,36 @@ export function ColorFinishControls({
                   playWoodClickSound();
                   onFacadeColorChange(swatch.id);
                 }}
-                title={swatch.labelRu}
+                title={`Фасад — ${swatch.labelRu}`}
                 aria-label={`Фасад: ${swatch.labelRu}`}
                 aria-pressed={active}
                 style={buildColorSwatchStyle(swatch, 'wood')}
-                className={`relative h-8 rounded-lg border transition-transform duration-150 ${
+                className={`h-6 w-6 rounded-full border transition-all duration-150 ${
                   active
-                    ? 'scale-[1.04] border-cedar-amber-bright ring-2 ring-cedar-amber/40'
-                    : 'border-timber-cream/18 hover:scale-[1.02] hover:border-timber-cream/40'
+                    ? 'border-white/50 ring-1 ring-[#EFECE6] ring-offset-2 ring-offset-[#0E1115]'
+                    : 'border-white/15 opacity-85 hover:opacity-100'
                 }`}
-              >
-                {active && (
-                  <span className="absolute inset-0 flex items-center justify-center bg-black/25 text-timber-cream">
-                    <Check strokeWidth={2} className="h-3.5 w-3.5" />
-                  </span>
-                )}
-              </button>
+              />
             );
           })}
         </div>
       </div>
 
-      {/* Roof Color & Cladding */}
+      {/* Roof Color Swatches & Cladding Material */}
       <div>
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-frost-mist">Кровля и оттенок RAL</span>
-          <span className="font-medium text-timber-cream">
-            {activeRoofColor?.labelRu}{' '}
+        <div className="flex items-baseline justify-between gap-2 text-[12px]">
+          <span className="text-[#8C939B]">Кровля</span>
+          <span className="text-[#EFECE6]">
+            {activeRoofColor?.labelRu}
             {activeRoofColor?.ralCode && (
-              <span className="metric-mono text-[10px] text-frost-mist">
-                ({activeRoofColor.ralCode})
+              <span className="metric-mono ml-1.5 text-[11px] text-[#8C939B]">
+                {activeRoofColor.ralCode}
               </span>
             )}
           </span>
         </div>
 
-        <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+        <div className="mt-2 flex items-center gap-2.5">
           {ROOF_COLOR_LIST.map((swatch) => {
             const active = swatch.id === roofColor;
             return (
@@ -211,28 +198,32 @@ export function ColorFinishControls({
                   playDraftingTickSound();
                   onRoofColorChange(swatch.id);
                 }}
-                title={`${swatch.labelRu} ${swatch.ralCode ?? ''}`}
+                title={`${swatch.labelRu}${swatch.ralCode ? ` (${swatch.ralCode})` : ''}`}
                 aria-label={`Цвет кровли: ${swatch.labelRu}`}
                 aria-pressed={active}
                 style={buildColorSwatchStyle(swatch, 'roof')}
-                className={`relative flex h-8 items-end justify-between overflow-hidden rounded-lg border px-1.5 pb-1 transition-transform duration-150 ${
+                className={`h-6 w-6 rounded-full border transition-all duration-150 ${
                   active
-                    ? 'border-cedar-amber-bright ring-2 ring-cedar-amber/40'
-                    : 'border-timber-cream/18 hover:border-timber-cream/40'
+                    ? 'border-white/50 ring-1 ring-[#EFECE6] ring-offset-2 ring-offset-[#0E1115]'
+                    : 'border-white/15 opacity-85 hover:opacity-100'
                 }`}
-              >
-                <span className="metric-mono text-[8px] tracking-tight text-timber-cream/85 drop-shadow">
-                  {swatch.ralCode?.replace('RAL ', '')}
-                </span>
-                {active && <Check strokeWidth={2} className="h-3 w-3 text-cedar-amber-bright" />}
-              </button>
+              />
             );
           })}
         </div>
 
-        <div className="mt-2 grid grid-cols-3 gap-1">
+        {/* Roof Cladding Segmented Control */}
+        <div
+          role="group"
+          aria-label="Покрытие кровли"
+          className="mt-3 grid grid-cols-3 gap-0.5 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5"
+        >
           {ROOF_MATERIAL_LIST.map((mat) => {
             const active = mat.id === roofMaterial;
+            const deltaText =
+              mat.priceDeltaPerM2Rub === 0
+                ? 'База'
+                : `+${formatRub(mat.priceDeltaPerM2Rub)}/м²`;
             return (
               <button
                 key={mat.id}
@@ -241,34 +232,29 @@ export function ColorFinishControls({
                   playWoodClickSound();
                   onRoofMaterialChange(mat.id);
                 }}
-                className={`rounded-lg border px-2 py-1.5 text-center transition-all ${
+                title={`${mat.labelRu} (${deltaText})`}
+                className={`rounded-[5px] px-1.5 py-1.5 text-center text-[11.5px] transition-colors ${
                   active
-                    ? 'border-cedar-amber/55 bg-cedar-amber/16 text-timber-cream'
-                    : 'border-timber-cream/10 bg-smoked-bark/55 text-frost-mist hover:border-timber-cream/25 hover:text-timber-cream'
+                    ? 'bg-white/[0.1] font-medium text-[#EFECE6]'
+                    : 'text-[#8C939B] hover:text-[#EFECE6]'
                 }`}
               >
-                <div className="text-[11px] font-medium leading-tight">{mat.shortLabelRu}</div>
-                <div className="metric-mono mt-0.5 text-[9px] text-frost-mist">
-                  {mat.priceDeltaPerM2Rub === 0
-                    ? 'В базе'
-                    : `+${formatRub(mat.priceDeltaPerM2Rub)}/м²`}
-                </div>
+                <span className="block truncate">{mat.shortLabelRu}</span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Window Casings & Trim */}
+      {/* Window Casings & Trim Swatches */}
       <div>
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="text-frost-mist">Наличники, свесы и доборы</span>
-          <span className="font-medium text-timber-cream">{activeTrim?.labelRu}</span>
+        <div className="flex items-baseline justify-between gap-2 text-[12px]">
+          <span className="text-[#8C939B]">Наличники и свесы</span>
+          <span className="text-[#EFECE6]">{activeTrim?.labelRu}</span>
         </div>
-        <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+        <div className="mt-2 flex items-center gap-2.5">
           {TRIM_COLOR_LIST.map((swatch) => {
             const active = swatch.id === trimColor;
-            const isLight = swatch.id === 'white_ral9003';
             return (
               <button
                 key={swatch.id}
@@ -277,38 +263,26 @@ export function ColorFinishControls({
                   playDraftingTickSound();
                   onTrimColorChange(swatch.id);
                 }}
-                title={swatch.labelRu}
+                title={`Наличники — ${swatch.labelRu}`}
                 aria-label={`Наличники: ${swatch.labelRu}`}
                 aria-pressed={active}
                 style={buildColorSwatchStyle(swatch, 'trim')}
-                className={`relative h-7 rounded-lg border transition-transform duration-150 ${
+                className={`h-6 w-6 rounded-full border transition-all duration-150 ${
                   active
-                    ? 'border-cedar-amber-bright ring-2 ring-cedar-amber/40'
-                    : 'border-timber-cream/20 hover:border-timber-cream/40'
+                    ? 'border-white/50 ring-1 ring-[#EFECE6] ring-offset-2 ring-offset-[#0E1115]'
+                    : 'border-white/18 opacity-85 hover:opacity-100'
                 }`}
-              >
-                {active && (
-                  <span
-                    className={`absolute inset-0 flex items-center justify-center ${
-                      isLight ? 'text-taiga-twilight' : 'text-timber-cream'
-                    }`}
-                  >
-                    <Check strokeWidth={2.2} className="h-3.5 w-3.5" />
-                  </span>
-                )}
-              </button>
+              />
             );
           })}
         </div>
       </div>
 
-      {/* Optional Foundation Type */}
+      {/* Optional Foundation Type Hairline List */}
       {foundationType && onFoundationTypeChange && (
-        <div>
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-frost-mist">Инженерный фундамент</span>
-          </div>
-          <div className="mt-1.5 flex flex-col gap-1">
+        <div className="pt-1">
+          <p className="section-label">Фундамент</p>
+          <div className="mt-2 divide-y divide-white/[0.07] border-y border-white/[0.08]">
             {FOUNDATION_TYPE_LIST.map((fnd) => {
               const active = fnd.id === foundationType;
               return (
@@ -319,16 +293,26 @@ export function ColorFinishControls({
                     playWoodClickSound();
                     onFoundationTypeChange(fnd.id);
                   }}
-                  className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition-all ${
+                  className={`relative flex w-full items-center justify-between py-2 pl-3 pr-1.5 text-left text-[12px] transition-colors ${
                     active
-                      ? 'border-cedar-amber/55 bg-cedar-amber/15 text-timber-cream'
-                      : 'border-timber-cream/10 bg-smoked-bark/55 text-frost-mist hover:border-timber-cream/25 hover:text-timber-cream'
+                      ? 'bg-white/[0.04] font-medium text-[#EFECE6]'
+                      : 'text-[#8C939B] hover:bg-white/[0.025] hover:text-[#EFECE6]'
                   }`}
                 >
-                  <span className="text-[11px] font-medium">{fnd.labelRu}</span>
-                  <span className="metric-mono shrink-0 pl-2 text-[10px] text-cedar-amber-bright">
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-1.5 left-0 top-1.5 w-[2px] bg-[#C4935F]"
+                    />
+                  )}
+                  <span className="truncate pr-2">{fnd.labelRu}</span>
+                  <span
+                    className={`metric-mono shrink-0 text-[11.5px] ${
+                      active ? 'text-[#EFECE6]' : 'text-[#8C939B]'
+                    }`}
+                  >
                     {fnd.priceDeltaPerM2Rub === 0
-                      ? 'В базе'
+                      ? 'База'
                       : `+${formatRub(fnd.priceDeltaPerM2Rub)}/м²`}
                   </span>
                 </button>
@@ -348,6 +332,10 @@ interface FloorRoomExplicationProps {
   readonly onHoverRoom: (room: HoveredRoomInfo | null) => void;
 }
 
+/**
+ * Clean 2-column architectural room specification table (`Гостиная — 28,2 м²`)
+ * divided by 1px hairlines with subtle hover highlight.
+ */
 export function FloorRoomExplication({
   blueprint,
   activeFloor,
@@ -361,25 +349,17 @@ export function FloorRoomExplication({
   }
 
   return (
-    <div className="mt-2.5 rounded-xl border border-timber-cream/10 bg-smoked-bark/65 p-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="eyebrow text-[9px]">
-          Экспликация · {floorSpec.level} этаж ({floorSpec.rooms.length} зон)
-        </span>
-        {hoveredRoom && hoveredRoom.floor === floorSpec.level ? (
-          <span className="metric-mono text-[10px] font-medium text-cedar-amber-bright">
-            {hoveredRoom.nameRu}
-            {hoveredRoom.areaM2 > 0 ? ` · ${formatDecimalRu(hoveredRoom.areaM2, 1)} м²` : ''}
-          </span>
-        ) : (
-          <span className="text-[10px] text-frost-mist">Наведите на комнату</span>
-        )}
+    <div className="mt-3">
+      <div className="mb-1.5 flex items-baseline justify-between text-[11.5px] text-[#8C939B]">
+        <span>Экспликация {floorSpec.level} этажа</span>
+        <span className="metric-mono">{floorSpec.rooms.length} пом.</span>
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-1">
+      <div className="divide-y divide-white/[0.06] border-y border-white/[0.08]">
         {floorSpec.rooms.map((room) => {
           const area = room.displayAreaM2 ?? room.declaredAreaM2;
           const isHovered = hoveredRoom?.roomId === room.id;
+
           return (
             <button
               key={room.id}
@@ -408,18 +388,24 @@ export function FloorRoomExplication({
                       },
                 );
               }}
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] transition-colors ${
-                isHovered
-                  ? 'border-cedar-amber/60 bg-cedar-amber/20 text-timber-cream'
-                  : 'border-timber-cream/10 bg-taiga-twilight/55 text-timber-cream/85 hover:border-timber-cream/25'
+              className={`relative flex w-full items-baseline justify-between gap-3 px-2 py-1.5 text-left text-[12px] transition-colors ${
+                isHovered ? 'bg-white/[0.06] text-[#EFECE6]' : 'text-[#EFECE6]/85 hover:bg-white/[0.035]'
               }`}
             >
-              <span>{room.nameRu}</span>
-              {area > 0 && (
-                <span className="metric-mono text-cedar-amber-bright">
-                  {formatDecimalRu(area, 1)} м²
-                </span>
+              {isHovered && (
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-1 left-0 top-1 w-[2px] bg-[#C4935F]"
+                />
               )}
+              <span className="truncate">{room.nameRu}</span>
+              <span
+                className={`metric-mono shrink-0 text-[11.5px] ${
+                  isHovered ? 'font-medium text-[#EFECE6]' : 'text-[#8C939B]'
+                }`}
+              >
+                {area > 0 ? `${formatDecimalRu(area, 1)} м²` : '—'}
+              </span>
             </button>
           );
         })}
