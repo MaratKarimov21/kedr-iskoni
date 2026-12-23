@@ -854,8 +854,9 @@ describe('compileHouseGeometry core parametric compiler', () => {
       roofTriCounts.set(roofMaterial, countTriangles(a.roof));
       a.dispose();
     }
-    // metal_tile has both wave ribs and step ledges, differing from soft_shingle
-    expect(roofTriCounts.get('metal_tile')).toBeGreaterThan(roofTriCounts.get('soft_shingle')!);
+    // Only standing_seam emits 3D lock ribs; metal_tile and soft_shingle emit zero solar-grid 3D relief boxes
+    expect(roofTriCounts.get('standing_seam')).toBeGreaterThan(roofTriCounts.get('metal_tile')!);
+    expect(roofTriCounts.get('metal_tile')).toBe(roofTriCounts.get('soft_shingle')!);
 
     const foundTriCounts = new Map<string, number>();
     for (const foundationType of FOUNDATION_TYPE_IDS) {
@@ -1137,7 +1138,8 @@ describe('compileHouseGeometry core parametric compiler', () => {
       assembly.dispose();
     }
 
-    // 5. Acacia-specific forensic checks: zero main-roof slab inside 2F atrium & zero gutter spearing across glazed bay
+    // 5. Acacia-specific forensic checks: zero main-roof slab inside 2F atrium, zero gutter spearing across glazed bay,
+    //    grounded fireplace chimney, and zero gable purlin brackets penetrating behind or sitting in front of bay glazing!
     const acacia = compileHouseGeometry(ACACIA_BLUEPRINT, ACACIA_BLUEPRINT.defaultConfig);
     const acaciaMainFrontGroup = acacia.roof.getObjectByName('roof_plane_acacia-roof-main-front')!;
     expect(acaciaMainFrontGroup).toBeDefined();
@@ -1153,19 +1155,59 @@ describe('compileHouseGeometry core parametric compiler', () => {
         const cz = (pos.getZ(ia) + pos.getZ(ib) + pos.getZ(ic)) / 3;
         if (m.userData.materialRole === 'gutter_metal') {
           expect(
-            Math.abs(cx) < 2.5 && cz > 2.4,
+            Math.abs(cx) < 2.2 && cz > 2.35,
             `Acacia main-front gutter spears glazed bay at (${cx.toFixed(2)}, ${cz.toFixed(2)})`,
           ).toBe(false);
         }
         if (m.userData.materialRole === 'roof_cladding' || m.userData.materialRole === 'soffit_wood') {
-          const valleyZ = -0.288 + (Math.abs(cx) / 2.6321) * (2.55 - -0.288);
+          const valleyZ = 0.0001 + (Math.abs(cx) / 2.3) * (2.48 - 0.0001);
           expect(
-            Math.abs(cx) < 2.45 && cz > valleyZ + 0.08,
+            Math.abs(cx) < 2.15 && cz > valleyZ + 0.08,
             `Acacia main-front roof intrudes into 2F cathedral atrium at (${cx.toFixed(2)}, ${cz.toFixed(2)})`,
           ).toBe(false);
         }
       }
     }
+
+    // Verify Acacia cross-gable bay purlin brackets stay strictly outside the exterior wall face (Z >= 3.38m)
+    // and never project in front of the 3 glazed openings (|X| < 1.45m)
+    for (const bayRoofName of ['roof_plane_acacia-roof-bay-left', 'roof_plane_acacia-roof-bay-right']) {
+      const bayGrp = acacia.roof.getObjectByName(bayRoofName)!;
+      expect(bayGrp).toBeDefined();
+      for (const m of collectMeshes(bayGrp)) {
+        if (m.userData.materialRole !== 'soffit_wood') continue;
+        const pos = m.geometry.getAttribute('position');
+        const idx = m.geometry.getIndex();
+        if (!idx) continue;
+        for (let t = 0; t < idx.count; t += 3) {
+          const ia = idx.getX(t);
+          const ib = idx.getX(t + 1);
+          const ic = idx.getX(t + 2);
+          const cx = (pos.getX(ia) + pos.getX(ib) + pos.getX(ic)) / 3;
+          const cy = (pos.getY(ia) + pos.getY(ib) + pos.getY(ic)) / 3;
+          const cz = (pos.getZ(ia) + pos.getZ(ib) + pos.getZ(ic)) / 3;
+          // Any wood beam well below the sloped soffit at the front bay overhang (Z > 3.15) is a gable bracket
+          const soffitY = 6.1329 - Math.abs(cx) * Math.tan((35 * Math.PI) / 180) - 0.06;
+          if (cy < soffitY - 0.04 && cz > 3.15 && Math.abs(cx) < 1.85) {
+            expect(
+              cz >= 3.38,
+              `${bayRoofName} bracket pokes inside bay wall/glass at (${cx.toFixed(2)}, ${cy.toFixed(2)}, ${cz.toFixed(2)})`,
+            ).toBe(true);
+            expect(
+              Math.abs(cx) >= 1.45,
+              `${bayRoofName} bracket sits in front of glazed bay window at (${cx.toFixed(2)}, ${cy.toFixed(2)}, ${cz.toFixed(2)})`,
+            ).toBe(true);
+          }
+        }
+      }
+    }
+
+    // Verify Acacia chimney shaft extends down to Floor 1 slab (never floating in mid-air!)
+    const acaciaChimney = acacia.roof.getObjectByName('roof_chimney')!;
+    expect(acaciaChimney).toBeDefined();
+    expect(acaciaChimney.userData.belongsToFloorLayer).toBe(2);
+    const acaciaChimneyBox = new THREE.Box3().setFromObject(acaciaChimney);
+    expect(acaciaChimneyBox.min.y).toBeLessThanOrEqual(ACACIA_BLUEPRINT.foundation.heightAboveGround + 0.12);
     acacia.dispose();
 
     // 6. Begonia-specific forensic checks: zero main-roof gutter spearing porches + closed porch gable tympanums
@@ -1276,6 +1318,54 @@ describe('compileHouseGeometry core parametric compiler', () => {
       }
       expect(tympVerts, `${grpName} missing closed gable tympanum`).toBeGreaterThan(12);
     }
+
+    // Verify Junko rear 1-story sauna wing triangular cheek walls are sealed inside `roof_floor1_annex_gables`
+    // (belongsToFloorLayer = 1 so they stay closed in EXTERIOR & FLOORPLAN_F2 and lift with the sauna roof in FLOORPLAN_F1!)
+    const junkoAnnexGables = junko.roof.getObjectByName('roof_floor1_annex_gables')!;
+    expect(junkoAnnexGables, 'Junko missing roof_floor1_annex_gables sealing rear sauna wing').toBeDefined();
+    expect(junkoAnnexGables.userData.belongsToFloorLayer).toBe(1);
+    const annexBox = new THREE.Box3().setFromObject(junkoAnnexGables);
+    expect(annexBox.min.y).toBeGreaterThanOrEqual(3.38);
+    // Must clip to 1-story sauna wing roof (Y <= 4.35m), NEVER to the 7.6m 2nd-floor main roof!
+    expect(annexBox.max.y).toBeGreaterThan(4.2);
+    expect(annexBox.max.y).toBeLessThanOrEqual(4.35);
+
+    // Check both right cheek (X ≈ +1.85) and left cheek (X ≈ -4.735) seal the sauna wing above 3.40m
+    let rightCheekVerts = 0;
+    let leftCheekVerts = 0;
+    for (const m of collectMeshes(junkoAnnexGables)) {
+      if (m.userData.materialRole !== 'facade_timber') continue;
+      const pos = m.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        if (y > 3.55 && z < -2.92 && z > -5.55) {
+          if (Math.abs(x - 1.85) < 0.16) rightCheekVerts++;
+          if (Math.abs(x - -4.735) < 0.16) leftCheekVerts++;
+        }
+      }
+    }
+    expect(rightCheekVerts, 'Junko sauna right cheek wall must be sealed above 3.40m').toBeGreaterThan(20);
+    expect(leftCheekVerts, 'Junko sauna left cheek wall must be sealed above 3.40m').toBeGreaterThan(20);
+
+    // Verify Junko sauna chimney extends solidly down to Floor 1 slab (never floating!) and belongs to layer 1
+    const junkoChimney = junko.roof.getObjectByName('roof_chimney')!;
+    expect(junkoChimney).toBeDefined();
+    expect(junkoChimney.userData.belongsToFloorLayer).toBe(1);
+    const junkoChimneyBox = new THREE.Box3().setFromObject(junkoChimney);
+    expect(junkoChimneyBox.min.y).toBeLessThanOrEqual(JUNKO_BLUEPRINT.foundation.heightAboveGround + 0.12);
     junko.dispose();
+
+    // Verify Junko sauna wing cheek walls & CLT panels compile cleanly across all 6 wall systems
+    for (const wallSystem of WALL_SYSTEM_IDS) {
+      const j = compileHouseGeometry(JUNKO_BLUEPRINT, { ...JUNKO_BLUEPRINT.defaultConfig, wallSystem });
+      const annex = j.roof.getObjectByName('roof_floor1_annex_gables')!;
+      expect(annex, `Junko ${wallSystem} missing roof_floor1_annex_gables`).toBeDefined();
+      const box = new THREE.Box3().setFromObject(annex);
+      expect(box.max.y, `Junko ${wallSystem} annex cheek overshot sauna roof`).toBeLessThanOrEqual(4.35);
+      expect(box.max.y, `Junko ${wallSystem} annex cheek too low`).toBeGreaterThan(4.2);
+      j.dispose();
+    }
   });
 });

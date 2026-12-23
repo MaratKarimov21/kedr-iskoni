@@ -313,6 +313,8 @@ function buildWallRoofProfile(
   floor: FloorSpec,
   roofPlanes: readonly RoofPlaneSpec[],
   maxTopY?: number,
+  totalFloors = 1,
+  clipMode: 'seal' | 'maxSafe' = 'seal',
 ): WallRoofProfile {
   const spans: LinearRoofSpan[] = [];
 
@@ -326,18 +328,23 @@ function buildWallRoofProfile(
       const sdx = plane.slopeDirection[0] / dLen;
       const sdz = plane.slopeDirection[1] / dLen;
       const pitchRad = (plane.pitchDeg * Math.PI) / 180;
-      // Seat wall top cleanly inside roof sandwich, accounting for half-wall thickness along slope normal
+      const thickness = plane.thickness ?? 0.24;
+      // Match roofMesher's 6cm birdsmouth soffit seating: soffit = yPlane - 0.06, cladding = yPlane + thickness - 0.06
       const crossSlopeAlign = Math.abs(frame.nx * sdx + frame.nz * sdz);
-      const roofSeatClearance = 0.035 + frame.halfThickness * crossSlopeAlign * Math.tan(pitchRad);
+      const slopeDropHalfT = frame.halfThickness * crossSlopeAlign * Math.tan(pitchRad);
+      // yMinSeal: +2.5cm above uphill soffit (sealed on both wall faces); yMaxSafe: 3.5cm below downhill cladding
+      const sealOffset = -0.035 + slopeDropHalfT;
+      const maxSafeOffset = thickness - 0.095 - slopeDropHalfT;
+      const appliedOffset = clipMode === 'maxSafe' ? maxSafeOffset : Math.min(maxSafeOffset, sealOffset);
 
       const yAtStart =
-        evaluateSingleRoofPlaneY(plane, frame.start[0], frame.start[1]) - roofSeatClearance;
+        evaluateSingleRoofPlaneY(plane, frame.start[0], frame.start[1]) + appliedOffset;
       const yAtStartPlus1 =
         evaluateSingleRoofPlaneY(
           plane,
           frame.start[0] + frame.tx,
           frame.start[1] + frame.tz,
-        ) - roofSeatClearance;
+        ) + appliedOffset;
       const slope = yAtStartPlus1 - yAtStart;
 
       for (const [a, b] of intervals) {
@@ -346,10 +353,18 @@ function buildWallRoofProfile(
     }
   };
 
-  const layerPlanes = roofPlanes.filter((p) => (p.belongsToFloorLayer ?? 2) >= floor.level);
-  collectFromPlanes(layerPlanes);
-  if (spans.length === 0 && layerPlanes.length < roofPlanes.length) {
-    collectFromPlanes(roofPlanes);
+  // For Floor-1 annex walls on a 2-story house (e.g. Junko rear sauna wing), prioritize belongsToFloorLayer === 1
+  // roof planes so annex cheeks clip to the 1-story annex roof (~3.4..4.3m) rather than the 2nd-floor main roof (~6m+).
+  if (floor.level === 1 && totalFloors > 1) {
+    const exactLayer1Planes = roofPlanes.filter((p) => (p.belongsToFloorLayer ?? 2) === 1);
+    collectFromPlanes(exactLayer1Planes);
+  }
+  if (spans.length === 0) {
+    const layerPlanes = roofPlanes.filter((p) => (p.belongsToFloorLayer ?? 2) >= floor.level);
+    collectFromPlanes(layerPlanes);
+    if (spans.length === 0 && layerPlanes.length < roofPlanes.length) {
+      collectFromPlanes(roofPlanes);
+    }
   }
 
   const bpSet: number[] = [];
@@ -965,7 +980,10 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
 
     const openings = wall.openings.map((op) => getOpeningProfile(op, floorBaseY));
     const roofProfile = wall.extendsToRoof
-      ? buildWallRoofProfile(frame, floor, blueprint.roof, wall.maxTopY)
+      ? buildWallRoofProfile(frame, floor, blueprint.roof, wall.maxTopY, blueprint.specs.floors, 'seal')
+      : null;
+    const roofMaxSafeProfile = wall.extendsToRoof
+      ? buildWallRoofProfile(frame, floor, blueprint.roof, wall.maxTopY, blueprint.specs.floors, 'maxSafe')
       : null;
 
     // Determine exact horizontal span `[sMin, sMax]` along wall axis
@@ -979,10 +997,11 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
     const hasSlab = floor.slabPolygon.length >= 3;
     const startTailPt = wallPoint(frame, -0.14, 0, 0);
     const endTailPt = wallPoint(frame, frame.length + 0.14, 0, 0);
-    const hasCollinearExteriorAt = (endpoint: Vec2): boolean => {
-      if (wall.role !== 'exterior') return false;
+    const hasCollinearStructuralWallAt = (endpoint: Vec2): boolean => {
+      if (wall.role !== 'exterior' && wall.role !== 'load_bearing') return false;
       for (const other of floor.walls) {
-        if (other.id === wall.id || other.role !== 'exterior') continue;
+        if (other.id === wall.id) continue;
+        if (other.role !== 'exterior' && other.role !== 'load_bearing') continue;
         const touchesStart = Math.hypot(other.start[0] - endpoint[0], other.start[1] - endpoint[1]) < 0.06;
         const touchesEnd = Math.hypot(other.end[0] - endpoint[0], other.end[1] - endpoint[1]) < 0.06;
         if (!touchesStart && !touchesEnd) continue;
@@ -997,34 +1016,37 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
       return false;
     };
 
+    const collinearStart = hasCollinearStructuralWallAt(wall.start);
+    const collinearEnd = hasCollinearStructuralWallAt(wall.end);
+
     const effectivePererubStart =
       Boolean(wall.pererubStart) &&
       (!hasSlab || !pointInPolygonXZ(startTailPt[0], startTailPt[2], floor.slabPolygon, 0.02)) &&
-      !hasCollinearExteriorAt(wall.start);
+      !collinearStart;
     const effectivePererubEnd =
       Boolean(wall.pererubEnd) &&
       (!hasSlab || !pointInPolygonXZ(endTailPt[0], endTailPt[2], floor.slabPolygon, 0.02)) &&
-      !hasCollinearExteriorAt(wall.end);
+      !collinearEnd;
 
     let sMin = 0;
     let sMax = frame.length;
     if (!isClt) {
       if (effectivePererubStart) {
         sMin = -pererubExt;
-      } else if (wall.role === 'exterior') {
+      } else if (wall.role === 'exterior' && !collinearStart) {
         sMin = -(ht - zAxisInset);
       }
       if (effectivePererubEnd) {
         sMax = frame.length + pererubExt;
-      } else if (wall.role === 'exterior') {
+      } else if (wall.role === 'exterior' && !collinearEnd) {
         sMax = frame.length + (ht - zAxisInset);
       }
     } else {
-      // Modern flush 90° CLT corners — zero corner pererubs
-      if (wall.role === 'exterior' || effectivePererubStart) {
+      // Modern flush 90° CLT corners — zero corner pererubs, clean butt joints at collinear continuations
+      if ((wall.role === 'exterior' && !collinearStart) || effectivePererubStart) {
         sMin = -(ht - zAxisInset);
       }
-      if (wall.role === 'exterior' || effectivePererubEnd) {
+      if ((wall.role === 'exterior' && !collinearEnd) || effectivePererubEnd) {
         sMax = frame.length + (ht - zAxisInset);
       }
     }
@@ -1041,6 +1063,30 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
     const effectiveMainTopY =
       wall.maxTopY !== undefined ? Math.min(floorPlateY, wall.maxTopY) : floorPlateY;
 
+    // On Floor 2+, prevent projecting exterior pererub tails & corner planks from stabbing down through
+    // lower 1-story annex/canopy roofs (e.g. Junko sauna & terrace roofs, Acacia loggia & porch canopies).
+    const computeLowerRoofTailClipY = (tailS: number): number => {
+      if (floor.level < 2) return floorBaseY;
+      const pt = wallPoint(frame, tailS, 0, 0);
+      let clipY = floorBaseY;
+      for (const plane of blueprint.roof) {
+        if ((plane.belongsToFloorLayer ?? 2) >= floor.level) continue;
+        if (pointInPolygonXZ(pt[0], pt[2], plane.footprintPolygon, 0.02)) {
+          const yLower = evaluateSingleRoofPlaneY(plane, pt[0], pt[2]);
+          if (yLower > clipY + 0.02 && yLower < effectiveMainTopY - 0.02) {
+            clipY = yLower;
+          }
+        }
+      }
+      return clipY;
+    };
+    const startPererubMinY = effectivePererubStart
+      ? computeLowerRoofTailClipY(-pererubExt * 0.65)
+      : floorBaseY;
+    const endPererubMinY = effectivePererubEnd
+      ? computeLowerRoofTailClipY(frame.length + pererubExt * 0.65)
+      : floorBaseY;
+
     if (isClt) {
       emitCltWallRegion(
         floorBatcher,
@@ -1051,7 +1097,7 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
         floorBaseY,
         effectiveMainTopY,
         openings,
-        wall.extendsToRoof ? roofProfile : null,
+        wall.extendsToRoof ? roofMaxSafeProfile : null,
         wall.maxTopY,
         false,
         mainStage,
@@ -1070,7 +1116,7 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
         metrics.courseHeightM,
         metrics.chamferM,
         openings,
-        wall.extendsToRoof ? roofProfile : null,
+        wall.extendsToRoof ? roofMaxSafeProfile : null,
         wall.maxTopY,
         false,
         mainStage,
@@ -1079,13 +1125,22 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
         effectivePererubStart,
         effectivePererubEnd,
         isZDominant,
+        startPererubMinY,
+        endPererubMinY,
       );
     }
 
-    // Upper gable portion above plate height -> gableUpperBatcher (lifts with roof in Dollhouse!)
+    // Upper gable/cheek portion above plate height -> gableUpperBatcher (lifts with its roof layer in Dollhouse!)
     if (wall.extendsToRoof && roofProfile && roofProfile.spans.length > 0) {
-      const gableSMin = -(ht - zAxisInset);
-      const gableSMax = frame.length + (ht - zAxisInset);
+      const gableSMin = wall.role === 'exterior' && !collinearStart ? -(ht - zAxisInset) : 0;
+      const gableSMax =
+        wall.role === 'exterior' && !collinearEnd ? frame.length + (ht - zAxisInset) : frame.length;
+      const isFloor1AnnexGable = floor.level === 1 && blueprint.specs.floors > 1;
+      const gableStage = isFloor1AnnexGable
+        ? wall.role === 'partition'
+          ? ASSEMBLY_STAGES.FLOOR1_INTERIOR
+          : ASSEMBLY_STAGES.FLOOR1_EXTERIOR_WALLS
+        : ASSEMBLY_STAGES.FLOOR2_AND_GABLES;
 
       // Find peak height across the wall to bound gable courses
       let maxRoofY = floorPlateY;
@@ -1115,8 +1170,8 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
             roofProfile,
             wall.maxTopY,
             true,
-            ASSEMBLY_STAGES.FLOOR2_AND_GABLES,
-            0.72 + wallOrderBase * 0.25,
+            gableStage,
+            isFloor1AnnexGable ? 0.85 + wallOrderBase * 0.12 : 0.72 + wallOrderBase * 0.25,
             isZDominant,
           );
         } else {
@@ -1134,9 +1189,9 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
             roofProfile,
             wall.maxTopY,
             true,
-            ASSEMBLY_STAGES.FLOOR2_AND_GABLES,
-            0.7,
-            0.98,
+            gableStage,
+            isFloor1AnnexGable ? 0.92 : 0.7,
+            isFloor1AnnexGable ? 0.99 : 0.98,
             false,
             false,
             isZDominant,
@@ -1153,14 +1208,14 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
       sMax,
       effectiveMainTopY,
       openings,
-      wall.extendsToRoof ? roofProfile : null,
+      wall.extendsToRoof ? roofMaxSafeProfile : null,
       mainStage,
       isZDominant,
     );
 
     // Signature vertical white corner trim boards (Begonia & Junko `white_plank`)
     // Only on TRUE exterior convex corners (strictly outside slab, never collinear mid-wall or interior stubs),
-    // cleanly offset proud (+0.008m outside wall/pererub faces) with zero coplanar overlap!
+    // cleanly offset proud (+0.008m outside wall/pererub faces) and clipped cleanly to lower/upper roofs!
     if (
       !isClt &&
       wall.role === 'exterior' &&
@@ -1174,49 +1229,46 @@ export function buildFloorWalls(ctx: BuildWallsContext): void {
       const plankThickness = 0.028;
       // +0.008m proud on BOTH wall side faces (total +0.016m wider than wall thickness)
       const plankWidth = frame.thickness + 0.016;
-      const plankHeight = Math.max(0, effectiveMainTopY - floorBaseY - 0.004);
+      const axisT: Vec3 = [frame.tx, 0, frame.tz];
+      const axisU: Vec3 = [0, 1, 0];
+      const axisN: Vec3 = [frame.nx, 0, frame.nz];
 
-      if (plankHeight > 0.05) {
-        const yCenter = floorBaseY + 0.002 + plankHeight * 0.5;
-        const axisT: Vec3 = [frame.tx, 0, frame.tz];
-        const axisU: Vec3 = [0, 1, 0];
-        const axisN: Vec3 = [frame.nx, 0, frame.nz];
+      const emitCornerPlank = (sPos: number, minClipY: number): void => {
+        const yBot = Math.max(floorBaseY + 0.002, minClipY);
+        let yTop = effectiveMainTopY - 0.002;
+        if (roofMaxSafeProfile) {
+          const ry = roofMaxSafeProfile.roofYAt(sPos);
+          if (ry !== null) {
+            yTop = Math.min(yTop, ry);
+          }
+        }
+        const plankHeight = yTop - yBot;
+        if (plankHeight <= 0.05) {
+          return;
+        }
+        const capCenter = wallPoint(frame, sPos, yBot + plankHeight * 0.5, 0);
+        floorBatcher
+          .bucket(cornerTrimRole)
+          .addOrientedBox(
+            capCenter,
+            axisT,
+            axisU,
+            axisN,
+            plankThickness,
+            plankHeight,
+            plankWidth,
+            mainStage,
+            0.96,
+            [capCenter[0], yBot, capCenter[2]],
+          );
+      };
 
-        if (effectivePererubStart) {
-          // Center at sMin - 0.008 -> outer face at sMin - 0.022 (proud!), back face at sMin + 0.006 (non-coplanar!)
-          const capCenter = wallPoint(frame, sMin - 0.008, yCenter, 0);
-          floorBatcher
-            .bucket(cornerTrimRole)
-            .addOrientedBox(
-              capCenter,
-              axisT,
-              axisU,
-              axisN,
-              plankThickness,
-              plankHeight,
-              plankWidth,
-              mainStage,
-              0.96,
-              [capCenter[0], floorBaseY, capCenter[2]],
-            );
-        }
-        if (effectivePererubEnd) {
-          const capCenter = wallPoint(frame, sMax + 0.008, yCenter, 0);
-          floorBatcher
-            .bucket(cornerTrimRole)
-            .addOrientedBox(
-              capCenter,
-              axisT,
-              axisU,
-              axisN,
-              plankThickness,
-              plankHeight,
-              plankWidth,
-              mainStage,
-              0.96,
-              [capCenter[0], floorBaseY, capCenter[2]],
-            );
-        }
+      if (effectivePererubStart) {
+        // Center at sMin - 0.008 -> outer face at sMin - 0.022 (proud!), back face at sMin + 0.006 (non-coplanar!)
+        emitCornerPlank(sMin - 0.008, startPererubMinY);
+      }
+      if (effectivePererubEnd) {
+        emitCornerPlank(sMax + 0.008, endPererubMinY);
       }
     }
   });
@@ -1242,6 +1294,8 @@ function emitTimberCoursesRegion(
   effectivePererubStart: boolean,
   effectivePererubEnd: boolean,
   isZDominant: boolean,
+  startPererubMinY = yRegionBot,
+  endPererubMinY = yRegionBot,
 ): void {
   const yInset = isZDominant ? 0.0018 : 0;
   const yEffBot = yRegionBot + yInset;
@@ -1303,10 +1357,18 @@ function emitTimberCoursesRegion(
         continue;
       }
 
+      const isPererubTail = sMid < 0 || sMid > frame.length;
+      const tailClipMinY =
+        sMid < 0 ? startPererubMinY : sMid > frame.length ? endPererubMinY : y0;
+      const effSegY0 = Math.max(y0, tailClipMinY);
+      if (y1 - effSegY0 < 1e-4) {
+        continue;
+      }
+
       const linearSegs = sampleLinearVerticalSegments(
         sA,
         sB,
-        y0,
+        effSegY0,
         y1,
         openings,
         roofProfile,
@@ -1317,7 +1379,6 @@ function emitTimberCoursesRegion(
         continue;
       }
 
-      const isPererubTail = sMid < 0 || sMid > frame.length;
       const isStartBoundary = Math.abs(sA - sMin) < 1e-3;
       const isEndBoundary = Math.abs(sB - sMax) < 1e-3;
 
