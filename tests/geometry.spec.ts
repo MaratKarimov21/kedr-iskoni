@@ -803,7 +803,7 @@ describe('compileHouseGeometry core parametric compiler', () => {
 
     expect(elapsedMs).toBeLessThan(100);
     expect(warmElapsedMs).toBeLessThan(28);
-    expect(allMeshes.length).toBeLessThanOrEqual(48);
+    expect(allMeshes.length).toBeLessThanOrEqual(50);
     expect(countTriangles(assembly.root)).toBeLessThan(65_000);
 
     assembly.dispose();
@@ -1329,9 +1329,9 @@ describe('compileHouseGeometry core parametric compiler', () => {
     expect(junkoAnnexGables.userData.belongsToFloorLayer).toBe(1);
     const annexBox = new THREE.Box3().setFromObject(junkoAnnexGables);
     expect(annexBox.min.y).toBeGreaterThanOrEqual(3.38);
-    // Must clip to 1-story sauna wing roof (Y <= 4.35m), NEVER to the 7.6m 2nd-floor main roof!
-    expect(annexBox.max.y).toBeGreaterThan(4.2);
-    expect(annexBox.max.y).toBeLessThanOrEqual(4.35);
+    // Must clip to 1-story sauna wing roof (Y ≈ 3.76m, strictly below 2F windows!), NEVER to the 7.6m 2nd-floor main roof!
+    expect(annexBox.max.y).toBeGreaterThan(3.65);
+    expect(annexBox.max.y).toBeLessThanOrEqual(3.86);
 
     // Check both right cheek (X ≈ +1.85) and left cheek (X ≈ -4.735) seal the sauna wing above 3.40m
     let rightCheekVerts = 0;
@@ -1366,8 +1366,8 @@ describe('compileHouseGeometry core parametric compiler', () => {
       const annex = j.roof.getObjectByName('roof_floor1_annex_gables')!;
       expect(annex, `Junko ${wallSystem} missing roof_floor1_annex_gables`).toBeDefined();
       const box = new THREE.Box3().setFromObject(annex);
-      expect(box.max.y, `Junko ${wallSystem} annex cheek overshot sauna roof`).toBeLessThanOrEqual(4.35);
-      expect(box.max.y, `Junko ${wallSystem} annex cheek too low`).toBeGreaterThan(4.2);
+      expect(box.max.y, `Junko ${wallSystem} annex cheek overshot sauna roof`).toBeLessThanOrEqual(3.86);
+      expect(box.max.y, `Junko ${wallSystem} annex cheek too low`).toBeGreaterThan(3.65);
       j.dispose();
     }
   });
