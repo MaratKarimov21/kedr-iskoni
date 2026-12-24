@@ -15,15 +15,19 @@ import type {
 import { ASSEMBLY_STAGES } from './assemblyShaderHook';
 import {
   clipLineToPolygonXZ,
+  ensurePolygonCCW,
   evaluateRoofHeightAt,
   evaluateSingleRoofPlaneY,
   getWallSystemMetrics,
   MeshBatcher,
+  offsetPolygonXZ,
   pointInPolygonXZ,
   polygonCentroid,
   triangulatePolygonXZ,
 } from './geometryUtils';
 import { getOpeningProfile } from './wallMesher';
+
+const INV_SQRT2 = Math.SQRT1_2;
 
 export interface BuildRoofContext {
   readonly blueprint: HouseBlueprint;
@@ -45,6 +49,42 @@ interface ExteriorWallRecord {
   readonly floor: FloorSpec;
   readonly halfThickness: number;
   readonly length: number;
+  readonly tx: number;
+  readonly tz: number;
+  readonly nx: number;
+  readonly nz: number;
+  readonly effectivePererubStart: boolean;
+  readonly effectivePererubEnd: boolean;
+  readonly startPererubMinY: number;
+  readonly endPererubMinY: number;
+  readonly maxTopY: number;
+}
+
+interface OrientedRectXZ {
+  readonly cx: number;
+  readonly cz: number;
+  readonly ux: number;
+  readonly uz: number;
+  readonly halfU: number;
+  readonly halfV: number;
+  readonly yMin: number;
+  readonly yMax: number;
+  readonly kind:
+    | 'wall'
+    | 'pererub'
+    | 'white_cap'
+    | 'opening'
+    | 'column'
+    | 'railing'
+    | 'steps'
+    | 'bracket';
+}
+
+interface PlinthPolyObstacle {
+  readonly poly: readonly Vec2[];
+  readonly yMin: number;
+  readonly yMax: number;
+  readonly kind: 'plinth' | 'drip_flashing' | 'terrace_plinth' | 'terrace_deck';
 }
 
 interface InwardWallHit {
@@ -58,6 +98,9 @@ interface RoofCompilationHelpers {
   readonly exteriorCorners: readonly ExteriorCornerAnchor[];
   readonly exteriorWalls: readonly WallSpec[];
   readonly exteriorWallRecords: readonly ExteriorWallRecord[];
+  readonly structuralWallRecords: readonly ExteriorWallRecord[];
+  readonly facadeObstacles: OrientedRectXZ[];
+  readonly plinthPolygons: readonly PlinthPolyObstacle[];
   readonly floor1Columns: readonly ColumnSpec[];
   readonly floor1ElevationY: number;
   readonly placedDownspouts: Vec2[];
@@ -91,9 +134,21 @@ export function buildRoofAssembly(ctx: BuildRoofContext): void {
   // attach cleanly into their own roof plane's layer group without adding extra scene groups!
   const planeBatchers = blueprint.roof.map(() => new MeshBatcher());
 
+  // Share one canonical timber-release batcher per floor layer (for `facade_timber` & `end_grain_timber`
+  // stepped gable beams) to keep draw calls minimal (<= 60 meshes) while preserving exact Dollhouse layers!
+  const layerTimberBatcher = new Map<FloorLevel, MeshBatcher>();
+  blueprint.roof.forEach((plane, idx) => {
+    const layer: FloorLevel = plane.belongsToFloorLayer ?? 2;
+    if (!layerTimberBatcher.has(layer)) {
+      layerTimberBatcher.set(layer, planeBatchers[idx]!);
+    }
+  });
+
   blueprint.roof.forEach((plane, planeIdx) => {
+    const layer: FloorLevel = plane.belongsToFloorLayer ?? 2;
     compileSingleRoofPlane(
       planeBatchers[planeIdx]!,
+      layerTimberBatcher.get(layer) ?? planeBatchers[planeIdx]!,
       plane,
       blueprint,
       config,
@@ -164,27 +219,374 @@ function buildRoofCompilationHelpers(
   config: HouseVisualConfig,
 ): RoofCompilationHelpers {
   const metrics = getWallSystemMetrics(config.wallSystem);
+  const isClt = metrics.constructionMode === 'clt_panels';
+  const pererubExt = isClt ? 0 : metrics.pererubLengthM;
+  const usesWhitePlank = !isClt && blueprint.architecturalStyle.cornerCapMode === 'white_plank';
   const floor1 = blueprint.floors[0];
   const floor1ElevationY = floor1?.elevationY ?? blueprint.foundation.heightAboveGround;
   const floor1Columns = floor1?.columns ?? [];
 
   const exteriorWalls: WallSpec[] = [];
   const exteriorWallRecords: ExteriorWallRecord[] = [];
+  const structuralWallRecords: ExteriorWallRecord[] = [];
+  const facadeObstacles: OrientedRectXZ[] = [];
+
+  const isEndpointCollinear = (
+    wall: WallSpec,
+    pt: Vec2,
+    tx: number,
+    tz: number,
+    floorWalls: readonly WallSpec[],
+  ): boolean => {
+    for (const other of floorWalls) {
+      if (other.id === wall.id) continue;
+      if (other.role !== 'exterior' && other.role !== 'load_bearing') continue;
+      const nearStart = Math.hypot(other.start[0] - pt[0], other.start[1] - pt[1]) < 0.06;
+      const nearEnd = Math.hypot(other.end[0] - pt[0], other.end[1] - pt[1]) < 0.06;
+      if (!nearStart && !nearEnd) continue;
+      const odx = other.end[0] - other.start[0];
+      const odz = other.end[1] - other.start[1];
+      const olen = Math.hypot(odx, odz) || 1;
+      if (Math.abs((odx / olen) * tx + (odz / olen) * tz) > 0.96) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const computeLowerRoofTailClipY = (
+    floor: FloorSpec,
+    px: number,
+    pz: number,
+    plateY: number,
+  ): number => {
+    if (floor.level < 2) return floor.elevationY;
+    let clipY = floor.elevationY;
+    for (const plane of blueprint.roof) {
+      if ((plane.belongsToFloorLayer ?? 2) >= floor.level) continue;
+      if (pointInPolygonXZ(px, pz, plane.footprintPolygon, 0.02)) {
+        const yLower = evaluateSingleRoofPlaneY(plane, px, pz);
+        if (yLower > clipY + 0.02 && yLower < plateY - 0.02) {
+          clipY = yLower;
+        }
+      }
+    }
+    return clipY;
+  };
+
   for (const floor of blueprint.floors) {
+    const hasSlab = floor.slabPolygon.length >= 3;
+    const plateY = floor.elevationY + floor.wallHeight;
+
     for (const wall of floor.walls) {
+      if (wall.role !== 'exterior' && wall.role !== 'load_bearing') continue;
+      const dx = wall.end[0] - wall.start[0];
+      const dz = wall.end[1] - wall.start[1];
+      const length = Math.hypot(dx, dz);
+      if (length <= 1e-4) continue;
+      const tx = dx / length;
+      const tz = dz / length;
+      const nx = -tz;
+      const nz = tx;
+      const halfThickness = (wall.thicknessOverride ?? metrics.thicknessM) * 0.5;
+
+      const startTailX = wall.start[0] - tx * 0.14;
+      const startTailZ = wall.start[1] - tz * 0.14;
+      const endTailX = wall.end[0] + tx * 0.14;
+      const endTailZ = wall.end[1] + tz * 0.14;
+
+      const effectivePererubStart =
+        !isClt &&
+        Boolean(wall.pererubStart) &&
+        (!hasSlab || !pointInPolygonXZ(startTailX, startTailZ, floor.slabPolygon, 0.02)) &&
+        !isEndpointCollinear(wall, wall.start, tx, tz, floor.walls);
+      const effectivePererubEnd =
+        !isClt &&
+        Boolean(wall.pererubEnd) &&
+        (!hasSlab || !pointInPolygonXZ(endTailX, endTailZ, floor.slabPolygon, 0.02)) &&
+        !isEndpointCollinear(wall, wall.end, tx, tz, floor.walls);
+
+      const startPererubMinY = effectivePererubStart
+        ? computeLowerRoofTailClipY(
+            floor,
+            wall.start[0] - tx * pererubExt * 0.65,
+            wall.start[1] - tz * pererubExt * 0.65,
+            plateY,
+          )
+        : floor.elevationY;
+      const endPererubMinY = effectivePererubEnd
+        ? computeLowerRoofTailClipY(
+            floor,
+            wall.end[0] + tx * pererubExt * 0.65,
+            wall.end[1] + tz * pererubExt * 0.65,
+            plateY,
+          )
+        : floor.elevationY;
+
+      let maxTopY = wall.maxTopY !== undefined ? Math.min(plateY, wall.maxTopY) : plateY;
+      if (wall.extendsToRoof) {
+        let bestY = plateY;
+        for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+          const sx = wall.start[0] + dx * t;
+          const sz = wall.start[1] + dz * t;
+          const ry = evaluateRoofHeightAt(
+            sx,
+            sz,
+            blueprint.roof,
+            floor.level === 1 && blueprint.specs.floors > 1 ? 1 : undefined,
+            0.15,
+          );
+          if (ry !== null && ry > bestY) bestY = ry;
+        }
+        maxTopY = wall.maxTopY !== undefined ? Math.min(bestY, wall.maxTopY) : bestY;
+      }
+
+      const record: ExteriorWallRecord = {
+        wall,
+        floor,
+        halfThickness,
+        length,
+        tx,
+        tz,
+        nx,
+        nz,
+        effectivePererubStart,
+        effectivePererubEnd,
+        startPererubMinY,
+        endPererubMinY,
+        maxTopY,
+      };
+      structuralWallRecords.push(record);
       if (wall.role === 'exterior') {
         exteriorWalls.push(wall);
-        const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
-        if (length > 1e-4) {
-          exteriorWallRecords.push({
-            wall,
-            floor,
-            halfThickness: (wall.thicknessOverride ?? metrics.thicknessM) * 0.5,
-            length,
+        exteriorWallRecords.push(record);
+      }
+
+      // Main wall obstacle rect (include halfThickness corner wrap at non-pererub exterior ends)
+      const sObs0 = wall.role === 'exterior' ? -halfThickness : 0;
+      const sObs1 = wall.role === 'exterior' ? length + halfThickness : length;
+      const sMid = (sObs0 + sObs1) * 0.5;
+      facadeObstacles.push({
+        cx: wall.start[0] + tx * sMid,
+        cz: wall.start[1] + tz * sMid,
+        ux: tx,
+        uz: tz,
+        halfU: (sObs1 - sObs0) * 0.5,
+        halfV: halfThickness,
+        yMin: floor.elevationY,
+        yMax: maxTopY,
+        kind: 'wall',
+      });
+
+      // Active pererub tails & white corner planks
+      if (effectivePererubStart && pererubExt > 0) {
+        const tailMid = -pererubExt * 0.5;
+        facadeObstacles.push({
+          cx: wall.start[0] + tx * tailMid,
+          cz: wall.start[1] + tz * tailMid,
+          ux: tx,
+          uz: tz,
+          halfU: pererubExt * 0.5,
+          halfV: halfThickness,
+          yMin: startPererubMinY,
+          yMax: maxTopY,
+          kind: 'pererub',
+        });
+        if (usesWhitePlank) {
+          const capS = -pererubExt - 0.015;
+          facadeObstacles.push({
+            cx: wall.start[0] + tx * capS,
+            cz: wall.start[1] + tz * capS,
+            ux: tx,
+            uz: tz,
+            halfU: 0.014,
+            halfV: halfThickness + 0.012,
+            yMin: startPererubMinY,
+            yMax: maxTopY,
+            kind: 'white_cap',
+          });
+        }
+      }
+      if (effectivePererubEnd && pererubExt > 0) {
+        const tailMid = length + pererubExt * 0.5;
+        facadeObstacles.push({
+          cx: wall.start[0] + tx * tailMid,
+          cz: wall.start[1] + tz * tailMid,
+          ux: tx,
+          uz: tz,
+          halfU: pererubExt * 0.5,
+          halfV: halfThickness,
+          yMin: endPererubMinY,
+          yMax: maxTopY,
+          kind: 'pererub',
+        });
+        if (usesWhitePlank) {
+          const capS = length + pererubExt + 0.015;
+          facadeObstacles.push({
+            cx: wall.start[0] + tx * capS,
+            cz: wall.start[1] + tz * capS,
+            ux: tx,
+            uz: tz,
+            halfU: 0.014,
+            halfV: halfThickness + 0.012,
+            yMin: endPererubMinY,
+            yMax: maxTopY,
+            kind: 'white_cap',
+          });
+        }
+      }
+
+      // Exterior window/door openings including casings & exterior drip sills
+      if (wall.role === 'exterior' && wall.openings.length > 0) {
+        for (const op of wall.openings) {
+          const profile = getOpeningProfile(op, floor.elevationY);
+          const casingStyle = op.casingStyle ?? blueprint.architecturalStyle.defaultCasingStyle;
+          const casingPad =
+            casingStyle === 'eared_dark' ? 0.275 : casingStyle === 'minimal_modern' ? 0.075 : 0.105;
+          const opMid = (profile.s0 + profile.s1) * 0.5;
+          facadeObstacles.push({
+            cx: wall.start[0] + tx * opMid,
+            cz: wall.start[1] + tz * opMid,
+            ux: tx,
+            uz: tz,
+            halfU: (profile.s1 - profile.s0) * 0.5 + casingPad,
+            halfV: halfThickness + 0.082,
+            yMin: profile.yBot - (casingStyle === 'eared_dark' ? 0.21 : 0.13),
+            yMax: profile.maxTopY + (casingStyle === 'eared_dark' ? 0.18 : 0.11),
+            kind: 'opening',
           });
         }
       }
     }
+
+    // Columns & exterior railings as obstacles
+    for (const col of floor.columns) {
+      const baseY = floor.elevationY + (col.baseY ?? 0);
+      facadeObstacles.push({
+        cx: col.position[0],
+        cz: col.position[1],
+        ux: 1,
+        uz: 0,
+        halfU: col.sectionSize * 0.5,
+        halfV: col.sectionSize * 0.5,
+        yMin: baseY,
+        yMax: baseY + col.height,
+        kind: 'column',
+      });
+    }
+    for (const rail of floor.railings) {
+      if (rail.isInterior) continue;
+      const rdx = rail.end[0] - rail.start[0];
+      const rdz = rail.end[1] - rail.start[1];
+      const rLen = Math.hypot(rdx, rdz);
+      if (rLen < 0.05) continue;
+      facadeObstacles.push({
+        cx: (rail.start[0] + rail.end[0]) * 0.5,
+        cz: (rail.start[1] + rail.end[1]) * 0.5,
+        ux: rdx / rLen,
+        uz: rdz / rLen,
+        halfU: rLen * 0.5 + 0.04,
+        halfV: 0.045,
+        yMin: floor.elevationY,
+        yMax: floor.elevationY + rail.height + 0.04,
+        kind: 'railing',
+      });
+    }
+  }
+
+  // Entry steps (including stone cheek walls of width 0.088m on each side per foundationMesher.ts!)
+  const defaultTopY = Math.max(0.12, blueprint.foundation.heightAboveGround);
+  for (const step of blueprint.foundation.entrySteps) {
+    const cosR = Math.cos(step.rotationY);
+    const sinR = Math.sin(step.rotationY);
+    const outStepX = sinR;
+    const outStepZ = cosR;
+    const rightStepX = cosR;
+    const rightStepZ = -sinR;
+    const totalW = step.width + 2 * 0.088;
+    const totalD = step.depth + 0.024;
+    const topY = Math.max(0.12, step.topElevationY ?? defaultTopY) + 0.03;
+    facadeObstacles.push({
+      cx: step.origin[0] + outStepX * (totalD * 0.5),
+      cz: step.origin[1] + outStepZ * (totalD * 0.5),
+      ux: rightStepX,
+      uz: rightStepZ,
+      halfU: totalW * 0.5,
+      halfV: totalD * 0.5,
+      yMin: -0.14,
+      yMax: topY,
+      kind: 'steps',
+    });
+  }
+
+  // Exact stone plinth, drip flashing, terrace stone socle, and terrace deck polygon obstacles
+  // matching foundationMesher.ts to the millimeter!
+  const plinthPolygons: PlinthPolyObstacle[] = [];
+  const mainPolyCCW = ensurePolygonCCW(blueprint.foundation.mainFootprint);
+  const fh = Math.max(0.15, blueprint.foundation.heightAboveGround);
+  const plinthCoreTopY = Math.max(0.08, fh - 0.064);
+  if (mainPolyCCW.length >= 3) {
+    if (config.foundationType === 'pile_grillage') {
+      plinthPolygons.push({
+        poly: offsetPolygonXZ(mainPolyCCW, 0.022),
+        yMin: -0.14,
+        yMax: plinthCoreTopY,
+        kind: 'plinth',
+      });
+      plinthPolygons.push({
+        poly: offsetPolygonXZ(mainPolyCCW, 0.048),
+        yMin: plinthCoreTopY - 0.02,
+        yMax: fh,
+        kind: 'drip_flashing',
+      });
+    } else if (config.foundationType === 'monolith_slab') {
+      const splitY = Math.max(0.08, fh - 0.072);
+      plinthPolygons.push({
+        poly: offsetPolygonXZ(mainPolyCCW, 0.12),
+        yMin: -0.16,
+        yMax: splitY,
+        kind: 'plinth',
+      });
+      plinthPolygons.push({
+        poly: offsetPolygonXZ(mainPolyCCW, 0.048),
+        yMin: splitY,
+        yMax: fh,
+        kind: 'plinth',
+      });
+    } else {
+      plinthPolygons.push({
+        poly: offsetPolygonXZ(mainPolyCCW, 0.024),
+        yMin: -0.2,
+        yMax: plinthCoreTopY,
+        kind: 'plinth',
+      });
+      plinthPolygons.push({
+        poly: offsetPolygonXZ(mainPolyCCW, 0.054),
+        yMin: plinthCoreTopY - 0.02,
+        yMax: fh,
+        kind: 'drip_flashing',
+      });
+    }
+  }
+
+  for (const tf of blueprint.foundation.terraceFootprints) {
+    const tPoly = ensurePolygonCCW(tf.polygon);
+    if (tPoly.length < 3) continue;
+    const deckTopY = Math.max(0.12, tf.deckElevationY - 0.002);
+    const rimBotY = Math.max(0.04, deckTopY - 0.092);
+    const soclePoly = offsetPolygonXZ(tPoly, -0.026);
+    plinthPolygons.push({
+      poly: soclePoly.length >= 3 ? soclePoly : tPoly,
+      yMin: -0.14,
+      yMax: rimBotY,
+      kind: 'terrace_plinth',
+    });
+    plinthPolygons.push({
+      poly: tPoly,
+      yMin: rimBotY,
+      yMax: deckTopY + 0.004,
+      kind: 'terrace_deck',
+    });
   }
 
   // Extract unique Floor 1 exterior wall corners (excluding collinear mid-wall joins)
@@ -230,6 +632,9 @@ function buildRoofCompilationHelpers(
     exteriorCorners,
     exteriorWalls,
     exteriorWallRecords,
+    structuralWallRecords,
+    facadeObstacles,
+    plinthPolygons,
     floor1Columns,
     floor1ElevationY,
     placedDownspouts: [],
@@ -332,6 +737,7 @@ function findInwardWallHit(
   exteriorWallRecords: readonly ExteriorWallRecord[],
   minDist: number,
   maxDist: number,
+  endpointTolerance = -0.08,
 ): InwardWallHit | null {
   let bestHit: InwardWallHit | null = null;
   for (const record of exteriorWallRecords) {
@@ -355,7 +761,12 @@ function findInwardWallHit(
     const t = (rx * vz - rz * vx) / denom;
     const u = (rx * inZ - rz * inX) / denom;
     const sAlongWall = u * length;
-    if (t >= minDist && t <= maxDist && sAlongWall >= 0.08 && sAlongWall <= length - 0.08) {
+    if (
+      t >= minDist &&
+      t <= maxDist &&
+      sAlongWall >= -endpointTolerance &&
+      sAlongWall <= length + endpointTolerance
+    ) {
       const distToOuterFace = t - halfThickness;
       if (
         bestHit === null ||
@@ -401,38 +812,459 @@ function isEdgeAbuttingHigherWall(
 }
 
 /**
- * Checks whether a purlin centered at `(sAlongWall, yUnder)` (with optional downward knee brace
- * reaching `braceBottomY`) would collide with or sit in front of any opening on `record.wall`.
+ * Checks whether a stepped gable purlin stack spanning `[stackBotY, stackTopY]` with lateral
+ * half-width `halfBeamW` centered at `sAlongWall` clears every glazed/cased opening on `record.wall`.
  */
 function evaluatePurlinOpeningClearance(
   record: ExteriorWallRecord,
   sAlongWall: number,
-  yUnder: number,
-  braceBottomY: number,
-): { readonly purlinClear: boolean; readonly braceClear: boolean } {
-  const purlinClearanceS = 0.155; // half purlin width (0.0625m) + casing margin (0.09m)
-  let braceClear = true;
-
+  stackBotY: number,
+  stackTopY: number,
+  halfBeamW: number,
+  blueprint: HouseBlueprint,
+): boolean {
   for (const op of record.wall.openings) {
     const profile = getOpeningProfile(op, record.floor.elevationY);
-    if (sAlongWall < profile.s0 - purlinClearanceS || sAlongWall > profile.s1 + purlinClearanceS) {
+    const casingStyle = op.casingStyle ?? blueprint.architecturalStyle.defaultCasingStyle;
+    const casingPadS =
+      casingStyle === 'eared_dark' ? 0.24 : casingStyle === 'minimal_modern' ? 0.07 : 0.1;
+    const clearanceS = halfBeamW + casingPadS;
+    if (sAlongWall < profile.s0 - clearanceS || sAlongWall > profile.s1 + clearanceS) {
       continue;
     }
-    const clampedS = Math.max(profile.s0, Math.min(profile.s1, sAlongWall));
-    const opTopY = profile.topYAt(clampedS);
+    // Check worst-case (highest) opening head across the beam width overlap
+    const sSampleL = Math.max(profile.s0, Math.min(profile.s1, sAlongWall - halfBeamW));
+    const sSampleC = Math.max(profile.s0, Math.min(profile.s1, sAlongWall));
+    const sSampleR = Math.max(profile.s0, Math.min(profile.s1, sAlongWall + halfBeamW));
+    const opTopY = Math.max(
+      profile.topYAt(sSampleL),
+      profile.topYAt(sSampleC),
+      profile.topYAt(sSampleR),
+    );
     const opBotY = profile.yBot;
+    const headPad = casingStyle === 'eared_dark' ? 0.16 : 0.12;
+    const sillPad = casingStyle === 'eared_dark' ? 0.18 : 0.11;
 
-    // Never place a purlin across or directly in front of a glazed/cased opening
-    if (yUnder - 0.105 < opTopY + 0.16 && yUnder + 0.105 > opBotY - 0.12) {
-      return { purlinClear: false, braceClear: false };
+    if (stackBotY < opTopY + headPad && stackTopY > opBotY - sillPad) {
+      return false;
     }
-    // Check whether the diagonal knee brace below the purlin would dip into the opening/casing
-    if (braceBottomY - 0.06 < opTopY + 0.12 && yUnder > opBotY - 0.12) {
-      braceClear = false;
+  }
+  return true;
+}
+
+/**
+ * Emits one beveled horizontal cantilevered timber course (`facade_timber`) extending along
+ * `(outX, outZ)` from `dIn` to `dOut`, with roof-clipped upper surface on the top course,
+ * optional `end_grain_timber` outer end face (Acacia), or separate 26mm `white_accent` / `trim`
+ * vertical end-cap plank strictly outside `dOut` (Begonia / Junko).
+ */
+function emitSteppedTimberCourse(
+  timberBatcher: MeshBatcher,
+  capBatcher: MeshBatcher,
+  px: number,
+  pz: number,
+  outX: number,
+  outZ: number,
+  latX: number,
+  latZ: number,
+  dIn: number,
+  dOut: number,
+  dBotStart: number,
+  yBot: number,
+  yTopNeg: number,
+  yTopPos: number,
+  yTopPeak: number | null,
+  halfW: number,
+  chamfer: number,
+  emitTopCap: boolean,
+  endCapMode: 'white_plank' | 'end_grain' | 'facade',
+  whiteCapRole: HouseMaterialRole,
+  yCapTopNeg: number,
+  yCapTopPos: number,
+  yCapTopPeak: number | null,
+  stage: number,
+  buildOrder: number,
+): void {
+  const segLen = dOut - dIn;
+  const hNeg = yTopNeg - yBot;
+  const hPos = yTopPos - yBot;
+  if (segLen < 0.04 || hNeg < 0.02 || hPos < 0.02) {
+    return;
+  }
+
+  const timberBucket = timberBatcher.bucket('facade_timber');
+  const ht = Math.max(0.025, halfW);
+  const cNeg = Math.min(chamfer, hNeg * 0.25, ht * 0.25);
+  const cPos = Math.min(chamfer, hPos * 0.25, ht * 0.25);
+  const cBot = Math.min(cNeg, cPos);
+
+  const pt = (d: number, y: number, w: number): Vec3 => [
+    px + outX * d + latX * w,
+    y,
+    pz + outZ * d + latZ * w,
+  ];
+  const anchor = pt((dIn + dOut) * 0.5, yBot, 0);
+
+  const nPos: Vec3 = [latX, 0, latZ];
+  const nNeg: Vec3 = [-latX, 0, -latZ];
+  const nOut: Vec3 = [outX, 0, outZ];
+  const nIn: Vec3 = [-outX, 0, -outZ];
+  const nPosTop: Vec3 = [latX * INV_SQRT2, INV_SQRT2, latZ * INV_SQRT2];
+  const nPosBot: Vec3 = [latX * INV_SQRT2, -INV_SQRT2, latZ * INV_SQRT2];
+  const nNegTop: Vec3 = [-latX * INV_SQRT2, INV_SQRT2, -latZ * INV_SQRT2];
+  const nNegBot: Vec3 = [-latX * INV_SQRT2, -INV_SQRT2, -latZ * INV_SQRT2];
+
+  // +lat vertical face & 45° horizontal log bevels
+  const topBevelPos = emitTopCap ? 0 : cPos;
+  const topBevelNeg = emitTopCap ? 0 : cNeg;
+  timberBucket.addQuad(
+    pt(dIn, yBot + cBot, ht),
+    pt(dOut, yBot + cBot, ht),
+    pt(dOut, yTopPos - topBevelPos, ht),
+    pt(dIn, yTopPos - topBevelPos, ht),
+    [0, 0],
+    [segLen, 0],
+    [segLen, hPos],
+    [0, hPos],
+    stage,
+    buildOrder,
+    anchor,
+    nPos,
+  );
+  if (topBevelPos > 1e-5) {
+    timberBucket.addQuad(
+      pt(dIn, yTopPos - topBevelPos, ht),
+      pt(dOut, yTopPos - topBevelPos, ht),
+      pt(dOut, yTopPos, ht - topBevelPos),
+      pt(dIn, yTopPos, ht - topBevelPos),
+      [0, 0],
+      [segLen, 0],
+      [segLen, topBevelPos],
+      [0, topBevelPos],
+      stage,
+      buildOrder,
+      anchor,
+      nPosTop,
+    );
+  }
+  if (cBot > 1e-5) {
+    timberBucket.addQuad(
+      pt(dIn, yBot, ht - cBot),
+      pt(dOut, yBot, ht - cBot),
+      pt(dOut, yBot + cBot, ht),
+      pt(dIn, yBot + cBot, ht),
+      [0, 0],
+      [segLen, 0],
+      [segLen, cBot],
+      [0, cBot],
+      stage,
+      buildOrder,
+      anchor,
+      nPosBot,
+    );
+  }
+
+  // -lat vertical face & 45° horizontal log bevels
+  timberBucket.addQuad(
+    pt(dOut, yBot + cBot, -ht),
+    pt(dIn, yBot + cBot, -ht),
+    pt(dIn, yTopNeg - topBevelNeg, -ht),
+    pt(dOut, yTopNeg - topBevelNeg, -ht),
+    [0, 0],
+    [segLen, 0],
+    [segLen, hNeg],
+    [0, hNeg],
+    stage,
+    buildOrder,
+    anchor,
+    nNeg,
+  );
+  if (topBevelNeg > 1e-5) {
+    timberBucket.addQuad(
+      pt(dOut, yTopNeg - topBevelNeg, -ht),
+      pt(dIn, yTopNeg - topBevelNeg, -ht),
+      pt(dIn, yTopNeg, -ht + topBevelNeg),
+      pt(dOut, yTopNeg, -ht + topBevelNeg),
+      [0, 0],
+      [segLen, 0],
+      [segLen, topBevelNeg],
+      [0, topBevelNeg],
+      stage,
+      buildOrder,
+      anchor,
+      nNegTop,
+    );
+  }
+  if (cBot > 1e-5) {
+    timberBucket.addQuad(
+      pt(dOut, yBot, -ht + cBot),
+      pt(dIn, yBot, -ht + cBot),
+      pt(dIn, yBot + cBot, -ht),
+      pt(dOut, yBot + cBot, -ht),
+      [0, 0],
+      [segLen, 0],
+      [segLen, cBot],
+      [0, cBot],
+      stage,
+      buildOrder,
+      anchor,
+      nNegBot,
+    );
+  }
+
+  // Top face (emitted strictly on top course under roof soffit — sloped or peaked for ridge!)
+  if (emitTopCap) {
+    if (yTopPeak !== null && yTopPeak > Math.max(yTopNeg, yTopPos) + 1e-4) {
+      timberBucket.addQuad(
+        pt(dIn, yTopPos, ht),
+        pt(dOut, yTopPos, ht),
+        pt(dOut, yTopPeak, 0),
+        pt(dIn, yTopPeak, 0),
+        [0, 0],
+        [segLen, 0],
+        [segLen, ht],
+        [0, ht],
+        stage,
+        buildOrder,
+        anchor,
+      );
+      timberBucket.addQuad(
+        pt(dIn, yTopPeak, 0),
+        pt(dOut, yTopPeak, 0),
+        pt(dOut, yTopNeg, -ht),
+        pt(dIn, yTopNeg, -ht),
+        [0, 0],
+        [segLen, 0],
+        [segLen, ht],
+        [0, ht],
+        stage,
+        buildOrder,
+        anchor,
+      );
+    } else {
+      timberBucket.addQuad(
+        pt(dIn, yTopPos, ht),
+        pt(dOut, yTopPos, ht),
+        pt(dOut, yTopNeg, -ht),
+        pt(dIn, yTopNeg, -ht),
+        [0, 0],
+        [segLen, 0],
+        [segLen, ht * 2],
+        [0, ht * 2],
+        stage,
+        buildOrder,
+        anchor,
+      );
     }
   }
 
-  return { purlinClear: true, braceClear };
+  // Exposed underside soffit face (`dBotStart .. dOut`) — avoids buried coplanar overlap with step below!
+  const exposedBotLen = dOut - dBotStart;
+  if (exposedBotLen > 0.005) {
+    timberBucket.addQuad(
+      pt(dBotStart, yBot, -ht + cBot),
+      pt(dOut, yBot, -ht + cBot),
+      pt(dOut, yBot, ht - cBot),
+      pt(dBotStart, yBot, ht - cBot),
+      [0, 0],
+      [exposedBotLen, 0],
+      [exposedBotLen, ht * 2],
+      [0, ht * 2],
+      stage,
+      buildOrder,
+      anchor,
+      [0, -1, 0],
+    );
+  }
+
+  // Outer vertical end-face treatment:
+  // - 'end_grain' (Acacia): exposed timber end-grain quad directly on `dOut`
+  // - 'facade' (CLT planed beam): clean timber end-face on `dOut`
+  // - 'white_plank' (Begonia / Junko): 26mm architectural vertical end-cap plank strictly outside `dOut` (`[dOut+0.001 .. dOut+0.027]`)
+  if (endCapMode === 'end_grain' || endCapMode === 'facade') {
+    const endBucket = timberBatcher.bucket(endCapMode === 'end_grain' ? 'end_grain_timber' : 'facade_timber');
+    endBucket.addQuad(
+      pt(dOut, yBot, ht),
+      pt(dOut, yBot, -ht),
+      pt(dOut, yTopNeg, -ht),
+      pt(dOut, yTopPos, ht),
+      [0, 0],
+      [ht * 2, 0],
+      [ht * 2, hNeg],
+      [0, hPos],
+      stage,
+      buildOrder,
+      anchor,
+      nOut,
+    );
+    if (yTopPeak !== null && yTopPeak > Math.max(yTopNeg, yTopPos) + 1e-4) {
+      endBucket.addTriangle(
+        pt(dOut, yTopPos, ht),
+        pt(dOut, yTopNeg, -ht),
+        pt(dOut, yTopPeak, 0),
+        [0, 0],
+        [ht * 2, 0],
+        [ht, yTopPeak - yTopPos],
+        stage,
+        buildOrder,
+        anchor,
+        nOut,
+      );
+    }
+  } else {
+    // 26mm white end-cap board matching wallMesher vertical corner plank width (`thickness + 0.024`)
+    const capBucket = capBatcher.bucket(whiteCapRole);
+    const capDIn = dOut + 0.001;
+    const capDOut = dOut + 0.027;
+    const capThick = capDOut - capDIn;
+    const capHt = ht + 0.012;
+    const cTopNeg = Math.max(yBot + 0.02, yCapTopNeg);
+    const cTopPos = Math.max(yBot + 0.02, yCapTopPos);
+    const cPeak =
+      yCapTopPeak !== null && yCapTopPeak > Math.max(cTopNeg, cTopPos) + 1e-4 ? yCapTopPeak : null;
+    const capHAvg = ((cTopNeg - yBot) + (cTopPos - yBot)) * 0.5;
+
+    // Front (+out) & back (-out) faces
+    capBucket.addQuad(
+      pt(capDOut, yBot, capHt),
+      pt(capDOut, yBot, -capHt),
+      pt(capDOut, cTopNeg, -capHt),
+      pt(capDOut, cTopPos, capHt),
+      [0, 0],
+      [capHt * 2, 0],
+      [capHt * 2, cTopNeg - yBot],
+      [0, cTopPos - yBot],
+      stage,
+      buildOrder + 0.01,
+      anchor,
+      nOut,
+    );
+    capBucket.addQuad(
+      pt(capDIn, yBot, -capHt),
+      pt(capDIn, yBot, capHt),
+      pt(capDIn, cTopPos, capHt),
+      pt(capDIn, cTopNeg, -capHt),
+      [0, 0],
+      [capHt * 2, 0],
+      [capHt * 2, cTopPos - yBot],
+      [0, cTopNeg - yBot],
+      stage,
+      buildOrder + 0.01,
+      anchor,
+      nIn,
+    );
+    if (cPeak !== null) {
+      capBucket.addTriangle(
+        pt(capDOut, cTopPos, capHt),
+        pt(capDOut, cTopNeg, -capHt),
+        pt(capDOut, cPeak, 0),
+        [0, 0],
+        [capHt * 2, 0],
+        [capHt, cPeak - cTopPos],
+        stage,
+        buildOrder + 0.01,
+        anchor,
+        nOut,
+      );
+      capBucket.addTriangle(
+        pt(capDIn, cTopNeg, -capHt),
+        pt(capDIn, cTopPos, capHt),
+        pt(capDIn, cPeak, 0),
+        [0, 0],
+        [capHt * 2, 0],
+        [capHt, cPeak - cTopNeg],
+        stage,
+        buildOrder + 0.01,
+        anchor,
+        nIn,
+      );
+      // Peaked top bevel faces of ridge white end-cap
+      capBucket.addQuad(
+        pt(capDIn, cTopPos, capHt),
+        pt(capDOut, cTopPos, capHt),
+        pt(capDOut, cPeak, 0),
+        pt(capDIn, cPeak, 0),
+        [0, 0],
+        [capThick, 0],
+        [capThick, capHt],
+        [0, capHt],
+        stage,
+        buildOrder + 0.01,
+        anchor,
+      );
+      capBucket.addQuad(
+        pt(capDIn, cPeak, 0),
+        pt(capDOut, cPeak, 0),
+        pt(capDOut, cTopNeg, -capHt),
+        pt(capDIn, cTopNeg, -capHt),
+        [0, 0],
+        [capThick, 0],
+        [capThick, capHt],
+        [0, capHt],
+        stage,
+        buildOrder + 0.01,
+        anchor,
+      );
+    } else {
+      // Flat/sloped top face of white end-cap
+      capBucket.addQuad(
+        pt(capDIn, cTopPos, capHt),
+        pt(capDOut, cTopPos, capHt),
+        pt(capDOut, cTopNeg, -capHt),
+        pt(capDIn, cTopNeg, -capHt),
+        [0, 0],
+        [capThick, 0],
+        [capThick, capHt * 2],
+        [0, capHt * 2],
+        stage,
+        buildOrder + 0.01,
+        anchor,
+      );
+    }
+    // +lat, -lat, and bottom faces of white end-cap
+    capBucket.addQuad(
+      pt(capDIn, yBot, capHt),
+      pt(capDOut, yBot, capHt),
+      pt(capDOut, cTopPos, capHt),
+      pt(capDIn, cTopPos, capHt),
+      [0, 0],
+      [capThick, 0],
+      [capThick, capHAvg],
+      [0, capHAvg],
+      stage,
+      buildOrder + 0.01,
+      anchor,
+      nPos,
+    );
+    capBucket.addQuad(
+      pt(capDOut, yBot, -capHt),
+      pt(capDIn, yBot, -capHt),
+      pt(capDIn, cTopNeg, -capHt),
+      pt(capDOut, cTopNeg, -capHt),
+      [0, 0],
+      [capThick, 0],
+      [capThick, capHAvg],
+      [0, capHAvg],
+      stage,
+      buildOrder + 0.01,
+      anchor,
+      nNeg,
+    );
+    capBucket.addQuad(
+      pt(capDIn, yBot, -capHt),
+      pt(capDOut, yBot, -capHt),
+      pt(capDOut, yBot, capHt),
+      pt(capDIn, yBot, capHt),
+      [0, 0],
+      [capThick, 0],
+      [capThick, capHt * 2],
+      [0, capHt * 2],
+      stage,
+      buildOrder + 0.01,
+      anchor,
+      [0, -1, 0],
+    );
+  }
 }
 
 function pointToSegmentDistXZ(px: number, pz: number, a: Vec2, b: Vec2): number {
@@ -660,6 +1492,7 @@ function emitPeakedRidgeCap(
 
 function compileSingleRoofPlane(
   batcher: MeshBatcher,
+  timberBatcher: MeshBatcher,
   plane: RoofPlaneSpec,
   blueprint: HouseBlueprint,
   config: HouseVisualConfig,
@@ -763,7 +1596,11 @@ function compileSingleRoofPlane(
     );
   }
 
-  // 2. 3D Fascia/Bargeboards + Rake Wind Flashing + Peaked Ridge Cap + Wall-Abutment Flashing + Gutters + Gable Purlins
+  // 2. Two-pass perimeter compilation:
+  //    Pass 2A: 3D Fascia/Bargeboards, Rake Wind Flashing, Peaked Ridge Cap, Wall-Abutment Flashing,
+  //             and Authentic Stepped Timber Gable Cantilevers (`ступенчатые выпуски венцов бруса`).
+  //    Pass 2B: Wall-trimmed Eave Gutters, Profiled Hoppers, Orthogonal Swan-Necks, Clamp-Mounted
+  //             Downspouts & 45° Shoes (evaluated AFTER gable releases so downspouts clear them too!).
   const ring = tri.outerCCW;
   const ringN = ring.length;
   const fasciaBucket = batcher.bucket(fasciaRole);
@@ -779,6 +1616,29 @@ function compileSingleRoofPlane(
     0.05,
   );
   const isCanonicalRidgeSlope = dx > 0.01 || (Math.abs(dx) <= 0.01 && dz > 0);
+
+  interface EdgeCache {
+    readonly p0: Vec2;
+    readonly p1: Vec2;
+    readonly ex: number;
+    readonly ez: number;
+    readonly edgeLen: number;
+    readonly ux: number;
+    readonly uz: number;
+    readonly outX: number;
+    readonly outZ: number;
+    readonly midX: number;
+    readonly midZ: number;
+    readonly alignWithSlope: number;
+    readonly midD: number;
+    readonly midR: number;
+    readonly isUphillEdge: boolean;
+    readonly exposedIntervals: readonly [number, number][];
+    readonly isFullInternalSeam: boolean;
+    readonly abutsHigherWall: boolean;
+  }
+
+  const edges: EdgeCache[] = [];
 
   for (let i = 0; i < ringN; i++) {
     const p0 = ring[i]!;
@@ -815,6 +1675,27 @@ function compileSingleRoofPlane(
     const abutsHigherWall =
       !isFullInternalSeam &&
       isEdgeAbuttingHigherWall(p0, p1, yTopAt(midX, midZ), helpers.exteriorWallRecords);
+
+    edges.push({
+      p0,
+      p1,
+      ex,
+      ez,
+      edgeLen,
+      ux,
+      uz,
+      outX,
+      outZ,
+      midX,
+      midZ,
+      alignWithSlope,
+      midD,
+      midR,
+      isUphillEdge,
+      exposedIntervals,
+      isFullInternalSeam,
+      abutsHigherWall,
+    });
 
     // Emit 3D fascia / bargeboard ONLY along genuinely exposed exterior intervals
     // (skip uphill wall-abutment edges tucked into a higher story wall so fascia never fights the timber wall!)
@@ -926,283 +1807,151 @@ function compileSingleRoofPlane(
       }
     }
 
-    // Eave edge: perpendicular to slope and near dMax -> Gutters, Collector Hoppers & Strictly Anchored Downspouts
-    if (plane.hasGutter && alignWithSlope < 0.25 && midD >= dMax - 0.25 && exposedIntervals.length > 0) {
-      // Clear of 3D fascia outer face (`0.026m`): gutter center at `0.095m`, half-width `0.056m` -> inner face at `0.039m`!
-      const gOff = 0.095;
-
-      for (const [t0, t1] of exposedIntervals) {
-        const gp0: Vec2 = [p0[0] + ex * t0, p0[1] + ez * t0];
-        const gp1: Vec2 = [p0[0] + ex * t1, p0[1] + ez * t1];
-        const gLen = (t1 - t0) * edgeLen;
-        if (gLen < 0.35) {
-          continue;
-        }
-
-        // Trim inner seam ends back by gutter offset + half-width so perpendicular eave gutters
-        // at cross-gable valleys meet cleanly without top/bottom coplanar Z-fighting!
-        const innerCornerTrim = gOff + 0.058;
-        const trimStart = t0 > 0.01 ? innerCornerTrim : -0.02;
-        const trimEnd = t1 < 0.99 ? innerCornerTrim : -0.02;
-        const adjLen = gLen - trimStart - trimEnd;
-        if (adjLen < 0.25) {
-          continue;
-        }
-        const midShift = (trimStart - trimEnd) * 0.5;
-        const gMidX = (gp0[0] + gp1[0]) * 0.5 + ux * midShift + outX * gOff;
-        const gMidZ = (gp0[1] + gp1[1]) * 0.5 + uz * midShift + outZ * gOff;
-        const gY = (yBotAt(gp0[0], gp0[1]) + yBotAt(gp1[0], gp1[1])) * 0.5 + 0.03;
-
-        // Eave trough gutter
-        gutterBucket.addOrientedBox(
-          [gMidX, gY, gMidZ],
-          [ux, 0, uz],
-          [0, 1, 0],
-          [outX, 0, outZ],
-          adjLen,
-          0.09,
-          0.11,
-          stage,
-          0.9,
-          [gMidX, gY, gMidZ],
-        );
-
-        // Candidate downspout ends: long eaves check both ends, short eaves emit at most 1 anchored pipe
-        const maxPipesOnSeg = gLen >= 3.5 ? 2 : 1;
-        const candidateAnchors: Vec2[] = [
-          [gp0[0] + ux * Math.min(0.22, gLen * 0.25), gp0[1] + uz * Math.min(0.22, gLen * 0.25)],
-          [gp1[0] - ux * Math.min(0.22, gLen * 0.25), gp1[1] - uz * Math.min(0.22, gLen * 0.25)],
-        ];
-
-        let pipesEmitted = 0;
-        for (const da of candidateAnchors) {
-          if (pipesEmitted >= maxPipesOnSeg) {
-            break;
-          }
-          const topPipeY = yBotAt(da[0], da[1]) + 0.02;
-          if (topPipeY <= 1.2) {
-            continue;
-          }
-
-          const resolved = resolveDownspoutAnchor(
-            da,
-            gp0,
-            gLen,
-            ux,
-            uz,
-            outX,
-            outZ,
-            topPipeY,
-            isLayer1,
-            coversMainBuilding,
-            plane,
-            blueprint,
-            helpers,
-          );
-          if (!resolved) {
-            continue;
-          }
-
-          const { gutterX, gutterZ, pipeX, pipeZ, pipeBottomY } = resolved;
-          const elbowY = Math.max(pipeBottomY + 0.25, topPipeY - 0.32);
-
-          helpers.placedDownspouts.push([pipeX, pipeZ]);
-          pipesEmitted++;
-
-          // Compact architectural rainwater collector hopper (`воронка`) beneath gutter outlet
-          gutterBucket.addBox(
-            [gutterX + outX * gOff, topPipeY - 0.055, gutterZ + outZ * gOff],
-            0.125,
-            0.095,
-            0.125,
-            stage,
-            0.93,
-            0,
-            [gutterX + outX * gOff, topPipeY - 0.1, gutterZ + outZ * gOff],
-          );
-
-          // Angled swan-neck elbow from collector hopper back onto wall corner or column face
-          gutterBucket.addBeam(
-            [gutterX + outX * gOff, topPipeY - 0.07, gutterZ + outZ * gOff],
-            [pipeX, elbowY, pipeZ],
-            0.072,
-            0.072,
-            stage,
-            0.94,
-            [pipeX, elbowY, pipeZ],
-          );
-          // Vertical downspout pipe hugging wall corner or column post
-          gutterBucket.addCylinder(
-            pipeX,
-            pipeBottomY,
-            elbowY,
-            pipeZ,
-            0.038,
-            0.038,
-            6,
-            stage,
-            0.95,
-            [pipeX, pipeBottomY, pipeZ],
-          );
-          // Bottom kickout elbow
-          gutterBucket.addBeam(
-            [pipeX, pipeBottomY + 0.04, pipeZ],
-            [pipeX + outX * 0.16, Math.max(0.08, pipeBottomY - 0.05), pipeZ + outZ * 0.16],
-            0.072,
-            0.072,
-            stage,
-            0.96,
-            [pipeX, pipeBottomY, pipeZ],
-          );
-        }
-      }
-    }
-
-    // Strict exterior gable rake purlin brackets + central ridge purlin (`коньковый прогон`)!
-    // Always parameterized symmetrically from RIDGE (high end) toward EAVE (low end) so left & right slopes match 1:1.
+    // Authentic Iskoni stepped cantilevered timber releases (`ступенчатые выпуски венцов бруса`)
+    // strictly aligned with real longitudinal exterior/load-bearing wall axes & paired gable ridges!
     const isOuterGableExtremity =
       !isFullInternalSeam &&
       alignWithSlope > 0.96 &&
       Math.abs(outX * rx + outZ * rz) > 0.96 &&
       (midR <= rMin + 0.22 || midR >= rMax - 0.22);
 
-    if (emitBrackets && isOuterGableExtremity && edgeLen >= 1.8) {
-      const bracketBucket = batcher.bucket(fasciaRole);
-      const yAtP0 = yBotAt(p0[0], p0[1]);
-      const yAtP1 = yBotAt(p1[0], p1[1]);
-      const ridgeEnd = yAtP0 >= yAtP1 ? p0 : p1;
-      const eaveEnd = yAtP0 >= yAtP1 ? p1 : p0;
-      const rxEdge = eaveEnd[0] - ridgeEnd[0];
-      const rzEdge = eaveEnd[1] - ridgeEnd[1];
+    if (emitBrackets && isOuterGableExtremity && edgeLen >= 1.6) {
+      emitSteppedGableReleases(
+        timberBatcher,
+        batcher,
+        p0,
+        p1,
+        outX,
+        outZ,
+        dx,
+        dz,
+        pitchRad,
+        yBotAt,
+        isCanonicalRidgeSlope,
+        plane,
+        blueprint,
+        config,
+        stage,
+        helpers,
+      );
+    }
+  }
 
-      // A. Central ridge purlin beam (`коньковый прогон`) directly beneath gable peak (canonical slope only!)
-      // Automatically skipped when a cathedral apex window reaches the peak (e.g. Acacia front bay!).
-      if (isCanonicalRidgeSlope) {
-        const yRidgeUnder = yBotAt(ridgeEnd[0], ridgeEnd[1]) - 0.125;
-        if (yRidgeUnder > 2.6) {
-          const ridgeWallHit = findInwardWallHit(
-            ridgeEnd[0],
-            ridgeEnd[1],
-            -outX,
-            -outZ,
-            yRidgeUnder,
-            helpers.exteriorWallRecords,
-            0.22,
-            1.05,
-          );
-          if (ridgeWallHit && ridgeWallHit.distToOuterFace >= 0.18) {
-            const ridgeClearance = evaluatePurlinOpeningClearance(
-              ridgeWallHit.record,
-              ridgeWallHit.sAlongWall,
-              yRidgeUnder,
-              yRidgeUnder - 0.2,
-            );
-            if (ridgeClearance.purlinClear) {
-              const tipInset = 0.08;
-              const wallInset = Math.max(0.12, ridgeWallHit.distToOuterFace - 0.004);
-              if (wallInset > tipInset + 0.08) {
-                const inPt: Vec3 = [
-                  ridgeEnd[0] - outX * wallInset,
-                  yRidgeUnder,
-                  ridgeEnd[1] - outZ * wallInset,
-                ];
-                const outPt: Vec3 = [
-                  ridgeEnd[0] - outX * tipInset,
-                  yRidgeUnder,
-                  ridgeEnd[1] - outZ * tipInset,
-                ];
-                // Iconic double-deep Iskoni ridge purlin beam projecting under gable apex (yunko/facade_01.jpg!)
-                bracketBucket.addBeam(inPt, outPt, 0.155, 0.2, stage, 0.22, inPt);
-              }
-            }
-          }
-        }
+  // Pass 2B: Eave gutters, profiled rainwater hoppers, strictly orthogonal swan-necks,
+  // clamp-mounted downspouts & 45° bottom kickout shoes!
+  for (const edge of edges) {
+    const { p0, ex, ez, edgeLen, ux, uz, outX, outZ, alignWithSlope, midD, exposedIntervals } = edge;
+    if (!plane.hasGutter || alignWithSlope >= 0.25 || midD < dMax - 0.25 || exposedIntervals.length === 0) {
+      continue;
+    }
+
+    // Clear of 3D fascia outer face (`0.026m`): gutter center at `0.095m`, half-width `0.055m` -> inner face at `0.040m`!
+    const gOff = 0.095;
+
+    for (const [t0, t1] of exposedIntervals) {
+      const gp0: Vec2 = [p0[0] + ex * t0, p0[1] + ez * t0];
+      const gp1: Vec2 = [p0[0] + ex * t1, p0[1] + ez * t1];
+      const gLen = (t1 - t0) * edgeLen;
+      if (gLen < 0.35) {
+        continue;
       }
 
-      // B. Two symmetric side purlin bracket tiers (upper & lower); each picks the first candidate clear of glazed openings
-      const candidateTiers: readonly (readonly number[])[] =
-        edgeLen > 4.0
-          ? [
-              [0.24, 0.3, 0.18],
-              [0.76, 0.7, 0.82],
-            ]
-          : [
-              [0.24, 0.3, 0.18],
-              [0.7, 0.76, 0.64],
-            ];
+      const gY = (yBotAt(gp0[0], gp0[1]) + yBotAt(gp1[0], gp1[1])) * 0.5 + 0.03;
 
-      for (const tier of candidateTiers) {
-        for (const frac of tier) {
-          const px = ridgeEnd[0] + rxEdge * frac;
-          const pz = ridgeEnd[1] + rzEdge * frac;
-          const yUnder = yBotAt(px, pz) - 0.085;
-          if (yUnder < 2.2) {
-            continue;
-          }
+      // Trim inner seam ends back by gutter offset + half-width so perpendicular eave gutters
+      // at cross-gable valleys meet cleanly, AND trim back any end abutting a vertical house wall
+      // (e.g. Junko front porch eaves meeting front timber wall) so gutters NEVER stab into walls!
+      const innerCornerTrim = gOff + 0.058;
+      let trimStart = t0 > 0.01 ? innerCornerTrim : -0.02;
+      let trimEnd = t1 < 0.99 ? innerCornerTrim : -0.02;
+      const wallTrim = trimGutterEndsForWallClearance(
+        gp0,
+        gLen,
+        ux,
+        uz,
+        outX,
+        outZ,
+        gOff,
+        gY,
+        trimStart,
+        trimEnd,
+        helpers,
+      );
+      trimStart = wallTrim.trimStart;
+      trimEnd = wallTrim.trimEnd;
 
-          // Verify a real exterior gable wall at yUnder stands behind this rake edge
-          const wallHit = findInwardWallHit(
-            px,
-            pz,
-            -outX,
-            -outZ,
-            yUnder,
-            helpers.exteriorWallRecords,
-            0.22,
-            1.05,
-          );
-          if (wallHit === null) {
-            continue;
-          }
+      const adjLen = gLen - trimStart - trimEnd;
+      if (adjLen < 0.25) {
+        continue;
+      }
+      const midShift = (trimStart - trimEnd) * 0.5;
+      const gMidX = (gp0[0] + gp1[0]) * 0.5 + ux * midShift + outX * gOff;
+      const gMidZ = (gp0[1] + gp1[1]) * 0.5 + uz * midShift + outZ * gOff;
 
-          const outerFaceDist = wallHit.distToOuterFace;
-          if (outerFaceDist < 0.16) {
-            continue;
-          }
+      // Eave trough gutter
+      gutterBucket.addOrientedBox(
+        [gMidX, gY, gMidZ],
+        [ux, 0, uz],
+        [0, 1, 0],
+        [outX, 0, outZ],
+        adjLen,
+        0.09,
+        0.11,
+        stage,
+        0.9,
+        [gMidX, gY, gMidZ],
+      );
 
-          const braceSpan = Math.min(0.42, outerFaceDist * 0.72);
-          const clearance = evaluatePurlinOpeningClearance(
-            wallHit.record,
-            wallHit.sAlongWall,
-            yUnder,
-            yUnder - braceSpan,
-          );
-          if (!clearance.purlinClear) {
-            continue;
-          }
+      // Valid hopper placement span strictly inside physical gutter trough (`>= 0.10m` from ends)
+      const hopperMinT = Math.max(trimStart + 0.1, 0.1);
+      const hopperMaxT = Math.min(gLen - trimEnd - 0.1, gLen - 0.1);
+      if (hopperMaxT < hopperMinT) {
+        continue;
+      }
 
-          // Terminate purlin cleanly AT the exterior wall outer face (NEVER penetrating wall interior or behind glass!)
-          const tipInset = 0.08;
-          const wallInset = Math.max(0.12, outerFaceDist - 0.004);
-          if (wallInset <= tipInset + 0.06) {
-            continue;
-          }
+      // Candidate downspout ends: long eaves check both ends, short eaves emit at most 1 anchored pipe
+      const maxPipesOnSeg = gLen >= 3.5 ? 2 : 1;
+      const candidateAnchors: Vec2[] = [
+        [gp0[0] + ux * Math.min(0.22, gLen * 0.25), gp0[1] + uz * Math.min(0.22, gLen * 0.25)],
+        [gp1[0] - ux * Math.min(0.22, gLen * 0.25), gp1[1] - uz * Math.min(0.22, gLen * 0.25)],
+      ];
 
-          const inPt: Vec3 = [px - outX * wallInset, yUnder, pz - outZ * wallInset];
-          const outPt: Vec3 = [px - outX * tipInset, yUnder, pz - outZ * tipInset];
-          bracketBucket.addBeam(inPt, outPt, 0.125, 0.155, stage, 0.24, inPt);
-
-          // 45° diagonal knee brace anchored strictly on the exterior wall outer face (only when clear of openings & floor base)
-          if (clearance.braceClear && yUnder - braceSpan > wallHit.record.floor.elevationY + 0.35) {
-            const braceWallInset = Math.max(0.12, outerFaceDist - 0.004);
-            const braceTipInset = Math.max(tipInset + 0.06, outerFaceDist - braceSpan * 0.82);
-            if (braceWallInset > braceTipInset + 0.05) {
-              const braceWallPt: Vec3 = [
-                px - outX * braceWallInset,
-                yUnder - braceSpan,
-                pz - outZ * braceWallInset,
-              ];
-              const braceTipPt: Vec3 = [
-                px - outX * braceTipInset,
-                yUnder - 0.02,
-                pz - outZ * braceTipInset,
-              ];
-              bracketBucket.addBeam(braceWallPt, braceTipPt, 0.095, 0.105, stage, 0.26, braceWallPt);
-            }
-          }
-
+      let pipesEmitted = 0;
+      for (const da of candidateAnchors) {
+        if (pipesEmitted >= maxPipesOnSeg) {
           break;
         }
+        const topPipeY = yBotAt(da[0], da[1]) + 0.02;
+        if (topPipeY <= 1.2) {
+          continue;
+        }
+
+        const resolved = resolveDownspoutAnchor(
+          da,
+          gp0,
+          gLen,
+          hopperMinT,
+          hopperMaxT,
+          ux,
+          uz,
+          outX,
+          outZ,
+          gOff,
+          topPipeY,
+          isLayer1,
+          coversMainBuilding,
+          plane,
+          blueprint,
+          helpers,
+        );
+        if (!resolved) {
+          continue;
+        }
+
+        helpers.placedDownspouts.push([resolved.pipeX, resolved.pipeZ]);
+        pipesEmitted++;
+
+        emitDownspoutAssembly(gutterBucket, resolved, gOff, topPipeY, stage);
       }
     }
   }
@@ -1277,30 +2026,724 @@ function compileSingleRoofPlane(
   );
 }
 
-interface ResolvedDownspout {
-  readonly gutterX: number;
-  readonly gutterZ: number;
-  readonly pipeX: number;
-  readonly pipeZ: number;
-  readonly pipeBottomY: number;
+/**
+ * Emits authentic Iskoni stepped cantilevered timber releases (`ступенчатые выпуски венцов бруса`)
+ * along real longitudinal `exterior` / `load_bearing` wall axes (mauerlats, purlin walls) and paired
+ * central gable ridges — ZERO artificial 45° diagonal braces!
+ */
+function emitSteppedGableReleases(
+  timberBatcher: MeshBatcher,
+  capBatcher: MeshBatcher,
+  p0: Vec2,
+  p1: Vec2,
+  outX: number,
+  outZ: number,
+  dx: number,
+  dz: number,
+  pitchRad: number,
+  yBotAt: (x: number, z: number) => number,
+  isCanonicalRidgeSlope: boolean,
+  plane: RoofPlaneSpec,
+  blueprint: HouseBlueprint,
+  config: HouseVisualConfig,
+  stage: number,
+  helpers: RoofCompilationHelpers,
+): void {
+  const metrics = getWallSystemMetrics(config.wallSystem);
+  const isClt = metrics.constructionMode === 'clt_panels';
+  const usesWhitePlank = !isClt && blueprint.architecturalStyle.cornerCapMode === 'white_plank';
+  const usesExposedEnd = !isClt && blueprint.architecturalStyle.cornerCapMode === 'exposed_timber';
+  const whiteCapRole: HouseMaterialRole =
+    config.trimColor === 'white_ral9003' || config.trimColor === 'chocolate_ears'
+      ? 'white_accent'
+      : 'trim';
+
+  const yAtP0 = yBotAt(p0[0], p0[1]);
+  const yAtP1 = yBotAt(p1[0], p1[1]);
+  const ridgeEnd = yAtP0 >= yAtP1 ? p0 : p1;
+  const eaveEnd = yAtP0 >= yAtP1 ? p1 : p0;
+  const edgeDx = eaveEnd[0] - ridgeEnd[0];
+  const edgeDz = eaveEnd[1] - ridgeEnd[1];
+  const edgeLen2D = Math.hypot(edgeDx, edgeDz);
+  if (edgeLen2D < 0.8) {
+    return;
+  }
+
+  const slopeHorizX = edgeDx / edgeLen2D;
+  const slopeHorizZ = edgeDz / edgeLen2D;
+  // Strictly right-handed lateral axis: (outX, 0, outZ) × (0, 1, 0) = (-outZ, 0, outX)
+  const latX = -outZ;
+  const latZ = outX;
+  const tanP = Math.tan(pitchRad);
+
+  interface ReleaseAxis {
+    readonly px: number;
+    readonly pz: number;
+    readonly sEdge: number;
+    readonly isRidge: boolean;
+    readonly isLoadBearingInner: boolean;
+    readonly hasActivePererub: boolean;
+    readonly pererubTopY: number;
+    readonly pererubMinY: number;
+    readonly wallThickness: number;
+    readonly wallHit: InwardWallHit;
+  }
+
+  const axes: ReleaseAxis[] = [];
+  const hasNearbyAxis = (sEdge: number): boolean =>
+    axes.some((a) => Math.abs(a.sEdge - sEdge) < 0.22);
+
+  // Target story level owning the gable behind this roof plane
+  const targetFloorLevel = Math.min(blueprint.specs.floors, plane.belongsToFloorLayer ?? 2);
+
+  // A. Central paired gable ridge axis (`коньковый прогон`, canonical slope only!)
+  if (isCanonicalRidgeSlope) {
+    // Confirm a genuinely paired opposing roof slope meets at `ridgeEnd` (never mono-pitch high eaves)
+    const hasPairedOppositeSlope = blueprint.roof.some((other) => {
+      if (other.id === plane.id) return false;
+      const oLen = Math.hypot(other.slopeDirection[0], other.slopeDirection[1]) || 1;
+      const odx = other.slopeDirection[0] / oLen;
+      const odz = other.slopeDirection[1] / oLen;
+      if (dx * odx + dz * odz > -0.95) return false;
+      if (!pointInPolygonXZ(ridgeEnd[0], ridgeEnd[1], other.footprintPolygon, 0.08)) return false;
+      const yOther = evaluateSingleRoofPlaneY(other, ridgeEnd[0], ridgeEnd[1]);
+      const ySelf = evaluateSingleRoofPlaneY(plane, ridgeEnd[0], ridgeEnd[1]);
+      return Math.abs(yOther - ySelf) < 0.08;
+    });
+
+    if (hasPairedOppositeSlope) {
+      const yRidgeCheck = yBotAt(ridgeEnd[0], ridgeEnd[1]) - 0.14;
+      if (yRidgeCheck > 2.6) {
+        const ridgeWallHit = findInwardWallHit(
+          ridgeEnd[0],
+          ridgeEnd[1],
+          -outX,
+          -outZ,
+          yRidgeCheck,
+          helpers.exteriorWallRecords,
+          0.22,
+          1.25,
+          0.08,
+        );
+        if (ridgeWallHit && ridgeWallHit.distToOuterFace >= 0.16) {
+          axes.push({
+            px: ridgeEnd[0],
+            pz: ridgeEnd[1],
+            sEdge: 0,
+            isRidge: true,
+            isLoadBearingInner: false,
+            hasActivePererub: false,
+            pererubTopY: -Infinity,
+            pererubMinY: ridgeWallHit.record.floor.elevationY,
+            wallThickness: metrics.thicknessM,
+            wallHit: ridgeWallHit,
+          });
+        }
+      }
+    }
+  }
+
+  // B. Real longitudinal structural walls (`exterior` & `load_bearing`) perpendicular to the gable wall
+  for (const rec of helpers.structuralWallRecords) {
+    if (rec.floor.level !== targetFloorLevel) {
+      continue;
+    }
+    const dotOut = rec.tx * outX + rec.tz * outZ;
+    if (Math.abs(dotOut) < 0.96) {
+      continue;
+    }
+
+    // Choose the endpoint pointing toward this gable overhang (`+out`)
+    const useEnd = dotOut > 0;
+    const ep = useEnd ? rec.wall.end : rec.wall.start;
+    const activePererub = useEnd ? rec.effectivePererubEnd : rec.effectivePererubStart;
+    const pererubMinY = useEnd ? rec.endPererubMinY : rec.startPererubMinY;
+
+    // Distance from endpoint outward to roof rake edge
+    const dOut = (ridgeEnd[0] - ep[0]) * outX + (ridgeEnd[1] - ep[1]) * outZ;
+    if (dOut < 0.22 || dOut > 1.25) {
+      continue;
+    }
+
+    // Coordinate downhill from ridgeEnd along this slope's rake edge
+    const sEdge = (ep[0] - ridgeEnd[0]) * slopeHorizX + (ep[1] - ridgeEnd[1]) * slopeHorizZ;
+    if (sEdge <= 0.15 || sEdge >= edgeLen2D - 0.18) {
+      continue;
+    }
+    if (hasNearbyAxis(sEdge)) {
+      continue;
+    }
+
+    const px = ridgeEnd[0] + slopeHorizX * sEdge;
+    const pz = ridgeEnd[1] + slopeHorizZ * sEdge;
+    const yCheck = yBotAt(px, pz) - 0.12;
+    if (yCheck < rec.floor.elevationY + 0.5) {
+      continue;
+    }
+
+    // Verify a real exterior gable wall stands behind `(px, pz)` at this height (allow exact corner hit!)
+    const wallHit = findInwardWallHit(
+      px,
+      pz,
+      -outX,
+      -outZ,
+      yCheck,
+      helpers.exteriorWallRecords,
+      0.22,
+      1.25,
+      0.08,
+    );
+    if (!wallHit || wallHit.distToOuterFace < 0.16) {
+      continue;
+    }
+    // Confirm the longitudinal wall endpoint actually meets this gable wall line (`<= 0.14m`)
+    if (Math.abs(dOut - wallHit.distToCenterline) > 0.14) {
+      continue;
+    }
+
+    const pererubTopY = activePererub
+      ? rec.wall.extendsToRoof
+        ? yBotAt(px, pz) + 0.2
+        : rec.floor.elevationY + rec.floor.wallHeight
+      : -Infinity;
+
+    axes.push({
+      px,
+      pz,
+      sEdge,
+      isRidge: false,
+      isLoadBearingInner: rec.wall.role === 'load_bearing',
+      hasActivePererub: activePererub,
+      pererubTopY,
+      pererubMinY,
+      wallThickness: rec.halfThickness * 2,
+      wallHit,
+    });
+  }
+
+  // Emit each validated release axis
+  for (const axis of axes) {
+    const {
+      px,
+      pz,
+      isRidge,
+      isLoadBearingInner,
+      hasActivePererub,
+      pererubTopY,
+      pererubMinY,
+      wallThickness,
+      wallHit,
+    } = axis;
+
+    const beamW = isClt ? 0.14 : wallThickness;
+    const ht = beamW * 0.5;
+    const capHt = ht + (usesWhitePlank ? 0.012 : 0);
+
+    // Exact roof soffit clipping heights across beam width (4mm strict clearance below soffit!)
+    let yTopNeg: number;
+    let yTopPos: number;
+    let yTopPeak: number | null = null;
+    let yCapTopNeg: number;
+    let yCapTopPos: number;
+    let yCapTopPeak: number | null = null;
+
+    if (isRidge) {
+      const yPeak = yBotAt(px, pz) - 0.004;
+      yTopPeak = yPeak;
+      yTopNeg = yPeak - ht * tanP;
+      yTopPos = yPeak - ht * tanP;
+      yCapTopPeak = yPeak;
+      yCapTopNeg = yPeak - capHt * tanP;
+      yCapTopPos = yPeak - capHt * tanP;
+    } else {
+      yTopNeg = yBotAt(px - latX * ht, pz - latZ * ht) - 0.004;
+      yTopPos = yBotAt(px + latX * ht, pz + latZ * ht) - 0.004;
+      yCapTopNeg = yBotAt(px - latX * capHt, pz - latZ * capHt) - 0.004;
+      yCapTopPos = yBotAt(px + latX * capHt, pz + latZ * capHt) - 0.004;
+    }
+    const yTopMin = Math.min(yTopNeg, yTopPos);
+
+    // 1. CLT-TERMO (`clt_panels`): sleek modern planed glued purlin beam without log steps or end caps
+    if (isClt) {
+      const beamH = 0.18;
+      const yBot = yTopMin - beamH;
+      if (yBot < wallHit.record.floor.elevationY + 0.25) continue;
+      if (
+        !evaluatePurlinOpeningClearance(
+          wallHit.record,
+          wallHit.sAlongWall,
+          yBot,
+          Math.max(yTopNeg, yTopPos),
+          ht,
+          blueprint,
+        )
+      ) {
+        continue;
+      }
+      const rootDist = wallHit.distToOuterFace - 0.002;
+      const tipDist = 0.055;
+      if (rootDist - tipDist < 0.09) continue;
+
+      emitSteppedTimberCourse(
+        timberBatcher,
+        capBatcher,
+        px,
+        pz,
+        outX,
+        outZ,
+        latX,
+        latZ,
+        -rootDist,
+        -tipDist,
+        -rootDist,
+        yBot,
+        yTopNeg,
+        yTopPos,
+        yTopPeak,
+        ht,
+        0.003,
+        true,
+        'facade',
+        whiteCapRole,
+        yCapTopNeg,
+        yCapTopPos,
+        yCapTopPeak,
+        stage,
+        0.23,
+      );
+
+      const dMid = -(rootDist + tipDist) * 0.5;
+      helpers.facadeObstacles.push({
+        cx: px + outX * dMid,
+        cz: pz + outZ * dMid,
+        ux: outX,
+        uz: outZ,
+        halfU: (rootDist - tipDist) * 0.5,
+        halfV: ht,
+        yMin: yBot,
+        yMax: Math.max(yTopNeg, yTopPos),
+        kind: 'bracket',
+      });
+      continue;
+    }
+
+    // 2. Glued / Profiled Timber (`timber_courses`): authentic 2-3 course stepped cantilevered releases!
+    const courseH = metrics.courseHeightM;
+    const tipDist = usesWhitePlank ? 0.032 : 0.028;
+
+    const existingPererubDistFromEdge =
+      wallHit.distToCenterline - metrics.pererubLengthM - (usesWhitePlank ? 0.029 : 0);
+    const hasPererubBehindTop = hasActivePererub && pererubTopY >= yTopMin - courseH * 0.5;
+    const nominalRootDist = hasPererubBehindTop
+      ? existingPererubDistFromEdge - 0.002
+      : wallHit.distToOuterFace - 0.002;
+
+    const projSpan = nominalRootDist - tipDist;
+    if (projSpan < 0.08) {
+      continue;
+    }
+
+    // Choose authentic Iskoni step profile (2 steps for ridges & white-plank corners/inner walls,
+    // 3 full cantilevered timber steps for Acacia exposed-timber walls & bay side walls!)
+    const availVertical = yTopMin - wallHit.record.floor.elevationY;
+    let stepFracs: readonly number[];
+    if (isRidge) {
+      stepFracs = [1.0, 0.56];
+    } else if (usesExposedEnd && availVertical >= 0.7 && projSpan >= 0.28) {
+      stepFracs = [1.0, 0.66, 0.33];
+    } else if (isLoadBearingInner && projSpan >= 0.34) {
+      stepFracs = [1.0, 0.54];
+    } else {
+      stepFracs = [1.0, 0.52];
+    }
+
+    interface PlannedStep {
+      readonly dIn: number;
+      readonly dOut: number;
+      readonly yBot: number;
+      readonly yTopNeg: number;
+      readonly yTopPos: number;
+      readonly yTopPeak: number | null;
+      readonly yCapTopNeg: number;
+      readonly yCapTopPos: number;
+      readonly yCapTopPeak: number | null;
+    }
+
+    const plannedSteps: PlannedStep[] = [];
+    for (let k = 0; k < stepFracs.length; k++) {
+      const frac = stepFracs[k]!;
+      const yStepTopFlat = yTopMin - k * courseH;
+      const yStepBot = yStepTopFlat - courseH;
+      if (yStepBot < wallHit.record.floor.elevationY + 0.15) {
+        break;
+      }
+
+      const stepTopNeg = k === 0 ? yTopNeg : yStepTopFlat;
+      const stepTopPos = k === 0 ? yTopPos : yStepTopFlat;
+      const stepTopPeak = k === 0 ? yTopPeak : null;
+      const stepCapTopNeg = k === 0 ? yCapTopNeg : yStepTopFlat;
+      const stepCapTopPos = k === 0 ? yCapTopPos : yStepTopFlat;
+      const stepCapTopPeak = k === 0 ? yCapTopPeak : null;
+
+      const clear = evaluatePurlinOpeningClearance(
+        wallHit.record,
+        wallHit.sAlongWall,
+        yStepBot,
+        Math.max(stepTopNeg, stepTopPos, stepTopPeak ?? stepTopNeg),
+        capHt,
+        blueprint,
+      );
+      if (!clear) {
+        if (k === 0) {
+          plannedSteps.length = 0;
+        }
+        break;
+      }
+
+      const pererubCoversStep = hasPererubBehindTop && yStepBot >= pererubMinY - 0.02;
+      const stepRootDist = pererubCoversStep
+        ? existingPererubDistFromEdge - 0.002
+        : wallHit.distToOuterFace - 0.002;
+      const stepTipDist = nominalRootDist - projSpan * frac;
+      if (stepRootDist - stepTipDist < 0.06) {
+        continue;
+      }
+
+      plannedSteps.push({
+        dIn: -stepRootDist,
+        dOut: -stepTipDist,
+        yBot: yStepBot,
+        yTopNeg: stepTopNeg,
+        yTopPos: stepTopPos,
+        yTopPeak: stepTopPeak,
+        yCapTopNeg: stepCapTopNeg,
+        yCapTopPos: stepCapTopPos,
+        yCapTopPeak: stepCapTopPeak,
+      });
+    }
+
+    const endCapMode: 'white_plank' | 'end_grain' | 'facade' = usesWhitePlank
+      ? 'white_plank'
+      : usesExposedEnd
+        ? 'end_grain'
+        : 'facade';
+
+    for (let k = 0; k < plannedSteps.length; k++) {
+      const step = plannedSteps[k]!;
+      const nextStep = k + 1 < plannedSteps.length ? plannedSteps[k + 1]! : null;
+      // Expose underside only past the shorter step directly beneath (zero buried horizontal coplanar overlap!)
+      const dBotStart = nextStep ? Math.max(step.dIn, nextStep.dOut) : step.dIn;
+
+      emitSteppedTimberCourse(
+        timberBatcher,
+        capBatcher,
+        px,
+        pz,
+        outX,
+        outZ,
+        latX,
+        latZ,
+        step.dIn,
+        step.dOut,
+        dBotStart,
+        step.yBot,
+        step.yTopNeg,
+        step.yTopPos,
+        step.yTopPeak,
+        ht,
+        metrics.chamferM,
+        k === 0,
+        endCapMode,
+        whiteCapRole,
+        step.yCapTopNeg,
+        step.yCapTopPos,
+        step.yCapTopPeak,
+        stage,
+        0.22 + k * 0.02,
+      );
+
+      // Record bracket bounding box so downspouts & swan-necks stay 100% clear!
+      const outerMostD = step.dOut + (usesWhitePlank ? 0.027 : 0);
+      const dMid = (step.dIn + outerMostD) * 0.5;
+      helpers.facadeObstacles.push({
+        cx: px + outX * dMid,
+        cz: pz + outZ * dMid,
+        ux: outX,
+        uz: outZ,
+        halfU: (outerMostD - step.dIn) * 0.5,
+        halfV: capHt,
+        yMin: step.yBot,
+        yMax: Math.max(step.yTopNeg, step.yTopPos, step.yTopPeak ?? step.yTopNeg),
+        kind: 'bracket',
+      });
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Obstacle-Aware Zero-Collision Downspout, Hopper, Clamp & Shoe Engine      */
+/* -------------------------------------------------------------------------- */
+
+const DOWNSPOUT_PIPE_RADIUS = 0.036;
+const DOWNSPOUT_AIR_GAP = 0.02;
+
+function isCircleClearOfRect(
+  px: number,
+  pz: number,
+  radius: number,
+  yMin: number,
+  yMax: number,
+  rect: OrientedRectXZ,
+): boolean {
+  if (yMax <= rect.yMin + 1e-4 || yMin >= rect.yMax - 1e-4) {
+    return true;
+  }
+  const rx = px - rect.cx;
+  const rz = pz - rect.cz;
+  const u = rx * rect.ux + rz * rect.uz;
+  const v = rx * -rect.uz + rz * rect.ux;
+  const cu = Math.max(-rect.halfU, Math.min(rect.halfU, u));
+  const cv = Math.max(-rect.halfV, Math.min(rect.halfV, v));
+  return Math.hypot(u - cu, v - cv) >= radius;
+}
+
+function minDistToPolygonEdgesXZ(px: number, pz: number, poly: readonly Vec2[]): number {
+  let minD = Infinity;
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const d = pointToSegmentDistXZ(px, pz, poly[i]!, poly[(i + 1) % n]!);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+function isCircleClearOfPlinth(
+  px: number,
+  pz: number,
+  radius: number,
+  yMin: number,
+  yMax: number,
+  plinth: PlinthPolyObstacle,
+): boolean {
+  if (yMax <= plinth.yMin + 1e-4 || yMin >= plinth.yMax - 1e-4) {
+    return true;
+  }
+  if (pointInPolygonXZ(px, pz, plinth.poly, 0)) {
+    return false;
+  }
+  return minDistToPolygonEdgesXZ(px, pz, plinth.poly) >= radius;
+}
+
+function isCircleClearOfAllObstacles(
+  px: number,
+  pz: number,
+  radius: number,
+  yMin: number,
+  yMax: number,
+  helpers: RoofCompilationHelpers,
+): boolean {
+  for (const obs of helpers.facadeObstacles) {
+    if (!isCircleClearOfRect(px, pz, radius, yMin, yMax, obs)) {
+      return false;
+    }
+  }
+  for (const plinth of helpers.plinthPolygons) {
+    if (!isCircleClearOfPlinth(px, pz, radius, yMin, yMax, plinth)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isPointBlockedByLowerRoofOrAwning(
+  px: number,
+  pz: number,
+  yTop: number,
+  isLayer1: boolean,
+  currentPlane: RoofPlaneSpec,
+  blueprint: HouseBlueprint,
+): boolean {
+  if (!isLayer1) {
+    for (const other of blueprint.roof) {
+      if (other.id === currentPlane.id || (other.belongsToFloorLayer ?? 2) !== 1) {
+        continue;
+      }
+      if (pointInPolygonXZ(px, pz, other.footprintPolygon, 0.14)) {
+        const yLower = evaluateSingleRoofPlaneY(other, px, pz);
+        if (yLower < yTop - 0.18) {
+          return true;
+        }
+      }
+    }
+    // Acacia's curved rear-right terrace shade awning (`terraceAwning.ts`) occupies X ∈ [-0.25, 7.60], Z ∈ [-6.10, -1.65]
+    if (
+      blueprint.id === 'acacia' &&
+      px >= -0.25 &&
+      px <= 7.6 &&
+      pz >= -6.1 &&
+      pz <= -1.65 &&
+      yTop > 3.2
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSegmentClearOfAllObstacles(
+  p0: Vec3,
+  p1: Vec3,
+  radius: number,
+  isLayer1: boolean,
+  currentPlane: RoofPlaneSpec,
+  blueprint: HouseBlueprint,
+  helpers: RoofCompilationHelpers,
+): boolean {
+  const steps = 10;
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps;
+    const x = p0[0] + (p1[0] - p0[0]) * t;
+    const y = p0[1] + (p1[1] - p0[1]) * t;
+    const z = p0[2] + (p1[2] - p0[2]) * t;
+    if (!isCircleClearOfAllObstacles(x, z, radius, y - radius, y + radius, helpers)) {
+      return false;
+    }
+    if (isPointBlockedByLowerRoofOrAwning(x, z, y + 0.1, isLayer1, currentPlane, blueprint)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
- * Anchors downspouts strictly to real architectural supports (never floating in mid-air!):
- * - For porch/terrace canopies (`belongsToFloorLayer === 1` outside main footprint) or porch roofs
- *   with columns directly beneath their eave: snaps cleanly onto the outer face of the nearest
- *   `ColumnSpec` post (within 0.35m of the pipe center!).
- * - For main building roofs (`belongsToFloorLayer !== 1`) and 1-story heated wings: snaps cleanly
- *   onto the nearest Floor 1 exterior wall corner within 1.1m (omitting if blocked by a lower roof).
+ * Trims exposed eave gutter ends back slightly whenever a canopy eave starts directly against
+ * a perpendicular vertical house wall (e.g. Junko front porch eaves abutting the front wall)
+ * so eave troughs never penetrate exterior timber cladding across 140..240mm wall systems.
  */
-function resolveDownspoutAnchor(
-  da: Vec2,
+function trimGutterEndsForWallClearance(
   gp0: Vec2,
   gLen: number,
   ux: number,
   uz: number,
   outX: number,
   outZ: number,
+  gOff: number,
+  gY: number,
+  initialTrimStart: number,
+  initialTrimEnd: number,
+  helpers: RoofCompilationHelpers,
+): { readonly trimStart: number; readonly trimEnd: number } {
+  let trimStart = initialTrimStart;
+  let trimEnd = initialTrimEnd;
+  const gHalfW = 0.058;
+  const gYMin = gY - 0.048;
+  const gYMax = gY + 0.048;
+
+  const hitsWallAt = (t: number): boolean => {
+    const gx = gp0[0] + ux * t + outX * gOff;
+    const gz = gp0[1] + uz * t + outZ * gOff;
+    for (const obs of helpers.facadeObstacles) {
+      if (obs.kind !== 'wall' && obs.kind !== 'pererub' && obs.kind !== 'white_cap') continue;
+      if (!isCircleClearOfRect(gx, gz, gHalfW, gYMin, gYMax, obs)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  while (trimStart < gLen * 0.45 && hitsWallAt(trimStart)) {
+    trimStart += 0.015;
+  }
+  if (trimStart > initialTrimStart) {
+    trimStart += 0.008;
+  }
+  while (trimEnd < gLen * 0.45 && hitsWallAt(gLen - trimEnd)) {
+    trimEnd += 0.015;
+  }
+  if (trimEnd > initialTrimEnd) {
+    trimEnd += 0.008;
+  }
+
+  return { trimStart, trimEnd };
+}
+
+/**
+ * Finds the nearest exterior support surface distance along `(-dirX, -dirZ)` from `(pipeX, pipeZ)`
+ * at elevation `yClamp`, so pipe clamp standoff pins terminate cleanly 2mm outside the real
+ * white plank, pererub, CLT wall, or column face (optically flush, zero geometric penetration!).
+ */
+function findClampMountDistance(
+  pipeX: number,
+  pipeZ: number,
+  dirX: number,
+  dirZ: number,
+  yClamp: number,
+  helpers: RoofCompilationHelpers,
+): number | null {
+  let bestDist: number | null = null;
+  for (const obs of helpers.facadeObstacles) {
+    if (
+      obs.kind !== 'wall' &&
+      obs.kind !== 'pererub' &&
+      obs.kind !== 'white_cap' &&
+      obs.kind !== 'column'
+    ) {
+      continue;
+    }
+    if (yClamp < obs.yMin + 0.04 || yClamp > obs.yMax - 0.04) {
+      continue;
+    }
+    // March inward from pipe center along (-dirX, -dirZ) in 2mm steps up to 0.22m to find exact contact face
+    for (let d = DOWNSPOUT_PIPE_RADIUS; d <= 0.22; d += 0.004) {
+      const sx = pipeX - dirX * d;
+      const sz = pipeZ - dirZ * d;
+      if (!isCircleClearOfRect(sx, sz, 0.004, yClamp - 0.015, yClamp + 0.015, obs)) {
+        if (bestDist === null || d < bestDist) {
+          bestDist = d;
+        }
+        break;
+      }
+    }
+  }
+  return bestDist;
+}
+
+interface ResolvedDownspout {
+  readonly gutterX: number;
+  readonly gutterZ: number;
+  readonly pipeX: number;
+  readonly pipeZ: number;
+  readonly pipeBottomY: number;
+  readonly elbowY: number;
+  readonly mountDirX: number;
+  readonly mountDirZ: number;
+  readonly shoeDirX: number;
+  readonly shoeDirZ: number;
+  readonly outX: number;
+  readonly outZ: number;
+  readonly clampMounts: readonly { readonly y: number; readonly mountDist: number }[];
+}
+
+/**
+ * Resolves a strictly orthogonal, zero-collision downspout anchor onto a real Floor 1 column or
+ * exterior wall corner:
+ * - Hopper `(gutterX, gutterZ)` shares the EXACT coordinate `tAlong` along the eave as `(pipeX, pipeZ)`,
+ *   so the swan-neck bends strictly in the vertical plane perpendicular to the eave (ZERO diagonal skew!).
+ * - Vertical pipe cylinder clears every wall, pererub, white corner cap, window/door casing, stone
+ *   plinth, plinth drip flashing, terrace plinth/deck, entry step, column, and railing by >= 18..22mm!
+ * - Computes exact clamp standoff distances back to the real supporting wall/pererub/column face.
+ */
+function resolveDownspoutAnchor(
+  da: Vec2,
+  gp0: Vec2,
+  gLen: number,
+  hopperMinT: number,
+  hopperMaxT: number,
+  ux: number,
+  uz: number,
+  outX: number,
+  outZ: number,
+  gOff: number,
   topPipeY: number,
   isLayer1: boolean,
   coversMainBuilding: boolean,
@@ -1311,49 +2754,208 @@ function resolveDownspoutAnchor(
   const isDuplicate = (px: number, pz: number): boolean =>
     helpers.placedDownspouts.some((prev) => Math.hypot(prev[0] - px, prev[1] - pz) < 0.45);
 
+  const checkRadius = DOWNSPOUT_PIPE_RADIUS + DOWNSPOUT_AIR_GAP;
+  const strictRadius = DOWNSPOUT_PIPE_RADIUS + 0.008;
+
+  const evaluateCandidate = (
+    originX: number,
+    originZ: number,
+    mountDirX: number,
+    mountDirZ: number,
+    minDist: number,
+    maxDist: number,
+    supportTopLimitY: number,
+  ): ResolvedDownspout | null => {
+    // Sweep outward along (mountDirX, mountDirZ) to clear walls, pererubs, white planks, plinths & decks
+    for (let d = minDist; d <= maxDist + 1e-4; d += 0.006) {
+      const pipeX = originX + mountDirX * d;
+      const pipeZ = originZ + mountDirZ * d;
+      if (isDuplicate(pipeX, pipeZ)) {
+        continue;
+      }
+
+      // Strictly orthogonal hopper projection onto the physical eave gutter segment!
+      const tPipe = (pipeX - gp0[0]) * ux + (pipeZ - gp0[1]) * uz;
+      if (tPipe < hopperMinT || tPipe > hopperMaxT) {
+        continue;
+      }
+      const gutterX = gp0[0] + ux * tPipe;
+      const gutterZ = gp0[1] + uz * tPipe;
+      const hopperX = gutterX + outX * gOff;
+      const hopperZ = gutterZ + outZ * gOff;
+
+      // Verify pipe sits strictly behind the hopper along out (so swan-neck leans back toward house)
+      const horizBack = (hopperX - pipeX) * outX + (hopperZ - pipeZ) * outZ;
+      if (horizBack < 0.04 || horizBack > 1.25) {
+        continue;
+      }
+
+      // Guard against upper-story pipes spearing through lower 1-story roofs or Acacia's terrace awning
+      if (
+        isPointBlockedByLowerRoofOrAwning(pipeX, pipeZ, topPipeY, isLayer1, currentPlane, blueprint) ||
+        isPointBlockedByLowerRoofOrAwning(hopperX, hopperZ, topPipeY, isLayer1, currentPlane, blueprint)
+      ) {
+        continue;
+      }
+
+      // Determine bottom elevation: terminate cleanly above terrace deck if standing directly on one
+      let overDeckY: number | null = null;
+      for (const tf of blueprint.foundation.terraceFootprints) {
+        if (pointInPolygonXZ(pipeX, pipeZ, tf.polygon, 0.035)) {
+          overDeckY = tf.deckElevationY;
+          break;
+        }
+      }
+      const pipeBottomY = overDeckY !== null ? overDeckY + 0.1 : 0.16;
+      const swanDrop = Math.max(0.24, Math.min(0.52, horizBack * 0.85));
+      const elbowY = Math.max(pipeBottomY + 0.28, topPipeY - swanDrop);
+      if (elbowY >= topPipeY - 0.14) {
+        continue;
+      }
+
+      // Verify full vertical shaft clearance against EVERY facade & plinth obstacle!
+      if (!isCircleClearOfAllObstacles(pipeX, pipeZ, checkRadius, pipeBottomY - 0.04, elbowY + 0.04, helpers)) {
+        continue;
+      }
+
+      // Verify collector hopper & orthogonal swan-neck segment clearance!
+      if (
+        !isCircleClearOfAllObstacles(hopperX, hopperZ, 0.068, topPipeY - 0.12, topPipeY + 0.02, helpers) ||
+        !isSegmentClearOfAllObstacles(
+          [hopperX, topPipeY - 0.095, hopperZ],
+          [pipeX, elbowY, pipeZ],
+          strictRadius,
+          isLayer1,
+          currentPlane,
+          blueprint,
+          helpers,
+        )
+      ) {
+        continue;
+      }
+
+      // Choose clean outward 45° bottom shoe direction clear of steps, plinths, and decks
+      let shoeDirX = mountDirX;
+      let shoeDirZ = mountDirZ;
+      const shoeTipY = overDeckY !== null ? overDeckY + 0.055 : Math.max(0.08, pipeBottomY - 0.055);
+      const tryShoeDirs: readonly Vec2[] = [
+        [outX, outZ],
+        [mountDirX, mountDirZ],
+        [-ux, -uz],
+        [ux, uz],
+      ];
+      let shoeClear = false;
+      for (const [sdx, sdz] of tryShoeDirs) {
+        const sTipX = pipeX + sdx * 0.135;
+        const sTipZ = pipeZ + sdz * 0.135;
+        if (
+          isCircleClearOfAllObstacles(sTipX, sTipZ, strictRadius, shoeTipY - 0.035, pipeBottomY + 0.06, helpers) &&
+          isSegmentClearOfAllObstacles(
+            [pipeX, pipeBottomY + 0.02, pipeZ],
+            [sTipX, shoeTipY, sTipZ],
+            strictRadius,
+            isLayer1,
+            currentPlane,
+            blueprint,
+            helpers,
+          )
+        ) {
+          shoeDirX = sdx;
+          shoeDirZ = sdz;
+          shoeClear = true;
+          break;
+        }
+      }
+      if (!shoeClear) {
+        continue;
+      }
+
+      // Compute 2–3 architectural pipe clamps anchored strictly to solid wall/pererub/column face!
+      const minClampY = Math.max(pipeBottomY + 0.24, helpers.floor1ElevationY + 0.28);
+      const maxClampY = Math.min(elbowY - 0.16, supportTopLimitY - 0.14);
+      const clampMounts: { y: number; mountDist: number }[] = [];
+      if (maxClampY > minClampY + 0.25) {
+        const pipeSpan = maxClampY - minClampY;
+        const fracs = pipeSpan >= 2.2 ? [0.08, 0.52, 0.94] : [0.15, 0.85];
+        for (const f of fracs) {
+          const cy = minClampY + pipeSpan * f;
+          const md = findClampMountDistance(pipeX, pipeZ, mountDirX, mountDirZ, cy, helpers);
+          if (md !== null && md > DOWNSPOUT_PIPE_RADIUS + 0.006 && md <= 0.18) {
+            clampMounts.push({ y: cy, mountDist: md });
+          }
+        }
+      }
+
+      return {
+        gutterX,
+        gutterZ,
+        pipeX,
+        pipeZ,
+        pipeBottomY,
+        elbowY,
+        mountDirX,
+        mountDirZ,
+        shoeDirX,
+        shoeDirZ,
+        outX,
+        outZ,
+        clampMounts,
+      };
+    }
+    return null;
+  };
+
   // 1. Check if a Floor 1 ColumnSpec stands directly behind this eave end (porches & covered terraces!)
-  let bestCol: { readonly col: ColumnSpec; readonly projX: number; readonly projZ: number; readonly dist: number } | null = null;
+  let bestCol: { readonly col: ColumnSpec; readonly dist: number } | null = null;
   for (const col of helpers.floor1Columns) {
     const tAlong = (col.position[0] - gp0[0]) * ux + (col.position[1] - gp0[1]) * uz;
-    if (tAlong < -0.15 || tAlong > gLen + 0.15) {
+    if (tAlong < -0.25 || tAlong > gLen + 0.25) {
       continue;
     }
     const clampedT = Math.max(0.08, Math.min(gLen - 0.08, tAlong));
     const projX = gp0[0] + ux * clampedT;
     const projZ = gp0[1] + uz * clampedT;
     const perpInset = (projX - col.position[0]) * outX + (projZ - col.position[1]) * outZ;
-    if (perpInset < 0.04 || perpInset > 0.75) {
+    if (perpInset < 0.04 || perpInset > 0.85) {
       continue;
     }
     const alongDist = Math.hypot(projX - da[0], projZ - da[1]);
-    if (alongDist > 0.78) {
+    if (alongDist > 0.85) {
       continue;
     }
     const dist = Math.hypot(col.position[0] - da[0], col.position[1] - da[1]);
     if (!bestCol || dist < bestCol.dist) {
-      bestCol = { col, projX, projZ, dist };
+      bestCol = { col, dist };
     }
   }
 
   if (bestCol) {
-    const { col, projX, projZ } = bestCol;
+    const { col } = bestCol;
     const colHalf = col.sectionSize * 0.5;
-    const pipeX = col.position[0] + outX * (colHalf + 0.042);
-    const pipeZ = col.position[1] + outZ * (colHalf + 0.042);
-    if (isDuplicate(pipeX, pipeZ)) {
-      return null;
+    const colTopY = helpers.floor1ElevationY + col.height;
+    // Try eave-outward face first; if blocked (e.g. Acacia front porch steps), try lateral outer column faces!
+    const tCol = (col.position[0] - gp0[0]) * ux + (col.position[1] - gp0[1]) * uz;
+    const outerLatSign = tCol < gLen * 0.5 ? -1 : 1;
+    const mountCandidates: readonly Vec2[] = [
+      [outX, outZ],
+      [outerLatSign * ux, outerLatSign * uz],
+      [-outerLatSign * ux, -outerLatSign * uz],
+    ];
+    for (const [mx, mz] of mountCandidates) {
+      const res = evaluateCandidate(
+        col.position[0],
+        col.position[1],
+        mx,
+        mz,
+        colHalf + checkRadius,
+        0.29, // keeps cylinder vertices <= 0.33m from column center (< 0.35m invariant!)
+        colTopY,
+      );
+      if (res) {
+        return res;
+      }
     }
-    const overTerraceDeck = blueprint.foundation.terraceFootprints.some((tf) =>
-      pointInPolygonXZ(pipeX, pipeZ, tf.polygon, -0.02),
-    );
-    const pipeBottomY = overTerraceDeck ? helpers.floor1ElevationY + 0.08 : 0.16;
-    return {
-      gutterX: projX,
-      gutterZ: projZ,
-      pipeX,
-      pipeZ,
-      pipeBottomY,
-    };
+    return null;
   }
 
   // Open 1-story porch/terrace canopies NEVER fall back to distant wall corners -> omit floating pipe!
@@ -1361,58 +2963,183 @@ function resolveDownspoutAnchor(
     return null;
   }
 
-  // 2. Main building roofs & heated 1-story wings: find nearest exterior wall corner within 1.1m
+  // 2. Main building roofs & heated 1-story wings: find nearest exterior wall corner within 1.15m
   let bestCorner: { readonly corner: ExteriorCornerAnchor; readonly dist: number } | null = null;
   for (const corner of helpers.exteriorCorners) {
     const dist = Math.hypot(corner.x - da[0], corner.z - da[1]);
-    if (dist <= 1.1 && (!bestCorner || dist < bestCorner.dist)) {
+    if (dist <= 1.15 && (!bestCorner || dist < bestCorner.dist)) {
       bestCorner = { corner, dist };
     }
   }
-
   if (!bestCorner) {
     return null;
   }
 
   const { corner } = bestCorner;
-  const wallOffset = corner.halfThickness + 0.048;
-  let pipeX = corner.x + outX * wallOffset;
-  let pipeZ = corner.z + outZ * wallOffset;
+  const maxSupportY = topPipeY - 0.25;
+  return evaluateCandidate(
+    corner.x,
+    corner.z,
+    outX,
+    outZ,
+    corner.halfThickness + checkRadius,
+    0.365, // keeps cylinder vertices <= 0.405m from corner centerline (< 0.42m invariant across 140..240mm!)
+    maxSupportY,
+  );
+}
 
-  if (pointInPolygonXZ(pipeX, pipeZ, blueprint.foundation.mainFootprint, 0.01)) {
-    const dxToEave = da[0] - corner.x;
-    const dzToEave = da[1] - corner.z;
-    const dLen = Math.hypot(dxToEave, dzToEave) || 1;
-    pipeX = corner.x + (dxToEave / dLen) * (wallOffset + 0.04);
-    pipeZ = corner.z + (dzToEave / dLen) * (wallOffset + 0.04);
-  }
-
-  if (isDuplicate(pipeX, pipeZ)) {
-    return null;
-  }
-
-  // Guard: never let an upper-story downspout spear through a lower 1-story porch/terrace canopy!
-  if (!isLayer1) {
-    for (const other of blueprint.roof) {
-      if (other.id === currentPlane.id || (other.belongsToFloorLayer ?? 2) !== 1) {
-        continue;
-      }
-      if (pointInPolygonXZ(pipeX, pipeZ, other.footprintPolygon, 0.14)) {
-        const yLower = evaluateSingleRoofPlaneY(other, pipeX, pipeZ);
-        if (yLower < topPipeY - 0.25) {
-          return null;
-        }
-      }
-    }
-  }
-
-  return {
-    gutterX: da[0],
-    gutterZ: da[1],
+/**
+ * Emits a complete, zero-collision architectural rainwater downspout:
+ * - Tapered profiled rainwater collector hopper (`воронка`) strictly aligned with the pipe
+ * - Orthogonal swan-neck elbow strictly in the vertical plane perpendicular to the eave
+ * - 8-sided vertical pipe shaft + elbow/shoe coupling collars
+ * - 2–3 architectural clamp collar rings with horizontal standoff mounting pins to the support face
+ * - Clean 45° bottom kickout shoe directed outward away from the building
+ */
+function emitDownspoutAssembly(
+  gutterBucket: ReturnType<MeshBatcher['bucket']>,
+  resolved: ResolvedDownspout,
+  gOff: number,
+  topPipeY: number,
+  stage: number,
+): void {
+  const {
+    gutterX,
+    gutterZ,
     pipeX,
     pipeZ,
-    pipeBottomY: 0.16,
-  };
+    pipeBottomY,
+    elbowY,
+    mountDirX,
+    mountDirZ,
+    shoeDirX,
+    shoeDirZ,
+    outX,
+    outZ,
+    clampMounts,
+  } = resolved;
+
+  const hopperX = gutterX + outX * gOff;
+  const hopperZ = gutterZ + outZ * gOff;
+  const hopperAnchor: Vec3 = [hopperX, topPipeY - 0.11, hopperZ];
+  const pipeAnchor: Vec3 = [pipeX, pipeBottomY, pipeZ];
+
+  // 1. Profiled architectural rainwater collector hopper (`воронка`) beneath eave gutter
+  gutterBucket.addCylinder(
+    hopperX,
+    topPipeY - 0.032,
+    topPipeY - 0.012,
+    hopperZ,
+    0.068,
+    0.072,
+    8,
+    stage,
+    0.92,
+    hopperAnchor,
+  );
+  gutterBucket.addCylinder(
+    hopperX,
+    topPipeY - 0.112,
+    topPipeY - 0.032,
+    hopperZ,
+    0.04,
+    0.068,
+    8,
+    stage,
+    0.93,
+    hopperAnchor,
+  );
+
+  // 2. Orthogonal swan-neck elbow from collector hopper outlet straight back to vertical pipe top
+  gutterBucket.addBeam(
+    [hopperX, topPipeY - 0.095, hopperZ],
+    [pipeX, elbowY, pipeZ],
+    0.068,
+    0.068,
+    stage,
+    0.94,
+    [pipeX, elbowY, pipeZ],
+  );
+
+  // Upper elbow coupling collar
+  gutterBucket.addCylinder(
+    pipeX,
+    elbowY - 0.025,
+    elbowY + 0.025,
+    pipeZ,
+    0.042,
+    0.042,
+    8,
+    stage,
+    0.945,
+    [pipeX, elbowY, pipeZ],
+  );
+
+  // 3. Vertical downspout pipe shaft (`72 mm` diameter, 8-sided crisp profile)
+  gutterBucket.addCylinder(
+    pipeX,
+    pipeBottomY,
+    elbowY,
+    pipeZ,
+    DOWNSPOUT_PIPE_RADIUS,
+    DOWNSPOUT_PIPE_RADIUS,
+    8,
+    stage,
+    0.95,
+    pipeAnchor,
+  );
+
+  // 4. Architectural pipe clamp rings & horizontal standoff brackets (`хомуты крепления`)
+  for (const clamp of clampMounts) {
+    gutterBucket.addCylinder(
+      pipeX,
+      clamp.y - 0.016,
+      clamp.y + 0.016,
+      pipeZ,
+      0.043,
+      0.043,
+      8,
+      stage,
+      0.955,
+      [pipeX, clamp.y, pipeZ],
+    );
+    // Horizontal mounting pin bridging from collar back to 2mm outside the real support face
+    const pinStartD = DOWNSPOUT_PIPE_RADIUS + 0.004;
+    const pinEndD = Math.max(pinStartD + 0.008, clamp.mountDist - 0.002);
+    gutterBucket.addBeam(
+      [pipeX - mountDirX * pinStartD, clamp.y, pipeZ - mountDirZ * pinStartD],
+      [pipeX - mountDirX * pinEndD, clamp.y, pipeZ - mountDirZ * pinEndD],
+      0.016,
+      0.016,
+      stage,
+      0.956,
+      [pipeX, clamp.y, pipeZ],
+    );
+  }
+
+  // 5. Lower coupling ring + crisp 45° bottom kickout shoe (`нижний отмет 45°`)
+  gutterBucket.addCylinder(
+    pipeX,
+    pipeBottomY - 0.01,
+    pipeBottomY + 0.036,
+    pipeZ,
+    0.042,
+    0.042,
+    8,
+    stage,
+    0.958,
+    pipeAnchor,
+  );
+  const shoeTipY = Math.max(0.08, pipeBottomY - 0.055);
+  gutterBucket.addBeam(
+    [pipeX, pipeBottomY + 0.02, pipeZ],
+    [pipeX + shoeDirX * 0.135, shoeTipY, pipeZ + shoeDirZ * 0.135],
+    0.068,
+    0.068,
+    stage,
+    0.96,
+    pipeAnchor,
+  );
 }
 
 /**
@@ -1430,16 +3157,16 @@ function clampBeamDistanceBeforePererubs(
   config: HouseVisualConfig,
 ): number {
   const metrics = getWallSystemMetrics(config.wallSystem);
-  if (metrics.constructionMode !== 'timber_courses' || metrics.pererubLengthM <= 0) {
-    return nominalDist;
-  }
   const floor1 = blueprint.floors[0];
   if (!floor1) {
     return nominalDist;
   }
 
-  const extraCapS = blueprint.architecturalStyle.cornerCapMode === 'white_plank' ? 0.032 : 0;
-  const extraCapW = blueprint.architecturalStyle.cornerCapMode === 'white_plank' ? 0.016 : 0;
+  const hasPererubs = metrics.constructionMode === 'timber_courses' && metrics.pererubLengthM > 0;
+  const extraCapS =
+    hasPererubs && blueprint.architecturalStyle.cornerCapMode === 'white_plank' ? 0.032 : 0;
+  const extraCapW =
+    hasPererubs && blueprint.architecturalStyle.cornerCapMode === 'white_plank' ? 0.016 : 0;
   const [ox, oz] = originXZ;
   const [vx, vz] = dirXZ;
   const px = -vz;
@@ -1449,9 +3176,6 @@ function clampBeamDistanceBeforePererubs(
 
   for (const wall of floor1.walls) {
     if (wall.role !== 'exterior' && wall.role !== 'load_bearing') {
-      continue;
-    }
-    if (!wall.pererubStart && !wall.pererubEnd) {
       continue;
     }
     const wdx = wall.end[0] - wall.start[0];
@@ -1465,15 +3189,19 @@ function clampBeamDistanceBeforePererubs(
     const halfT = (wall.thicknessOverride ?? metrics.thicknessM) * 0.5;
     const wHalf = halfT + extraCapW;
 
-    const stubs: Array<readonly [number, number]> = [];
-    if (wall.pererubStart) {
-      stubs.push([-halfT - metrics.pererubLengthM - extraCapS, -halfT]);
+    const boxes: Array<readonly [number, number, number]> = [];
+    // Main exterior wall outer face (clamps CLT 220mm / glued 240mm wall faces protruding past mainFootprint!)
+    if (wall.role === 'exterior') {
+      boxes.push([-halfT, wLen + halfT, halfT]);
     }
-    if (wall.pererubEnd) {
-      stubs.push([wLen + halfT, wLen + halfT + metrics.pererubLengthM + extraCapS]);
+    if (hasPererubs && wall.pererubStart) {
+      boxes.push([-metrics.pererubLengthM - extraCapS, 0, wHalf]);
+    }
+    if (hasPererubs && wall.pererubEnd) {
+      boxes.push([wLen, wLen + metrics.pererubLengthM + extraCapS, wHalf]);
     }
 
-    for (const [s0, s1] of stubs) {
+    for (const [s0, s1, bHalf] of boxes) {
       let tMin = Infinity;
       let tMax = -Infinity;
       let uMin = Infinity;
@@ -1481,8 +3209,8 @@ function clampBeamDistanceBeforePererubs(
 
       for (const sVal of [s0, s1]) {
         for (const nSign of [-1, 1]) {
-          const cx = wall.start[0] + tx * sVal + nx * (nSign * wHalf);
-          const cz = wall.start[1] + tz * sVal + nz * (nSign * wHalf);
+          const cx = wall.start[0] + tx * sVal + nx * (nSign * bHalf);
+          const cz = wall.start[1] + tz * sVal + nz * (nSign * bHalf);
           const rx = cx - ox;
           const rz = cz - oz;
           const t = rx * vx + rz * vz;

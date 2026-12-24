@@ -398,13 +398,13 @@ describe('Catalog Blueprints — 1:1 Iskoni Architectural Fidelity', () => {
       ).toBeLessThan(0.001);
     }
 
-    // 3. Junko rear sauna wing valley: (0.25, -4.3987) -> (-1.7069 / 2.2069, -6.25)
+    // 3. Junko rear sauna wing valley: (0.25, -3.6544) -> (-1.7101 / 2.2101, -6.25)
     const junkoSaunaRoof = getPlane(JUNKO_BLUEPRINT, 'junko-roof-sauna-wing');
     expect(pointInPolygonXZ(0.25, -5.8, junkoSaunaRoof.footprintPolygon)).toBe(false);
     for (const t of [0, 0.5, 1]) {
-      const xL = 0.25 + (-1.7069 - 0.25) * t;
-      const xR = 0.25 + (2.2069 - 0.25) * t;
-      const z = -4.3987 + (-6.25 - -4.3987) * t;
+      const xL = 0.25 + (-1.7101 - 0.25) * t;
+      const xR = 0.25 + (2.2101 - 0.25) * t;
+      const z = -3.6544 + (-6.25 - -3.6544) * t;
       expect(
         Math.abs(evalY(JUNKO_BLUEPRINT, 'junko-roof-sauna-wing', xL, z) - evalY(JUNKO_BLUEPRINT, 'junko-roof-porch-rear-left', xL, z)),
       ).toBeLessThan(0.001);

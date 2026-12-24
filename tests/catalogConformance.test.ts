@@ -535,4 +535,61 @@ describe('Junko 1:1 Reference Conformance (yunko/plan_01..02 & facade_01..04)', 
     const nb = bboxXZ(computeFurnitureOrientedAxes(northBench).corners);
     expect(nb.minX).toBeGreaterThanOrEqual(wb.maxX - 0.02);
   });
+
+  it('places Junko rear sauna roof strictly below all three 2F rear windows, seals the rear porch valley, and notches right terrace roof clear of corner pilaster', () => {
+    const f2Rear = getWall(f2, 'junko-f2-wall-rear');
+    const minWindowSillY = Math.min(...f2Rear.openings.map((o) => f2.elevationY + o.sillHeight));
+
+    const saunaRoof = JUNKO_BLUEPRINT.roof.find((r) => r.id === 'junko-roof-sauna-wing')!;
+    const rearPorchL = JUNKO_BLUEPRINT.roof.find((r) => r.id === 'junko-roof-porch-rear-left')!;
+    const rearPorchR = JUNKO_BLUEPRINT.roof.find((r) => r.id === 'junko-roof-porch-rear-right')!;
+    expect(saunaRoof).toBeDefined();
+    expect(rearPorchL).toBeDefined();
+    expect(rearPorchR).toBeDefined();
+
+    // Top of sauna roof deck (including seatOffset = -0.06 & thickness) at Z = -2.93 sits >= 0.22m below F2 window sill
+    const ySaunaWallTop =
+      evaluateRoofPlaneY(
+        saunaRoof.ridgeOrAnchorPoint,
+        saunaRoof.slopeDirection,
+        saunaRoof.pitchDeg,
+        0,
+        -2.93,
+      ) +
+      (saunaRoof.thickness ?? 0.24) -
+      0.06;
+    expect(ySaunaWallTop).toBeLessThanOrEqual(minWindowSillY - 0.22);
+
+    // Exact valley seam (< 0.1 mm) between sauna wing and rear porch cross-gable
+    for (const [vx, vz, porch] of [
+      [0.25, -3.6544, rearPorchL],
+      [0.25, -3.6544, rearPorchR],
+      [-1.7101, -6.25, rearPorchL],
+      [2.2101, -6.25, rearPorchR],
+    ] as const) {
+      const ys = evaluateRoofPlaneY(
+        saunaRoof.ridgeOrAnchorPoint,
+        saunaRoof.slopeDirection,
+        saunaRoof.pitchDeg,
+        vx,
+        vz,
+      );
+      const yp = evaluateRoofPlaneY(
+        porch.ridgeOrAnchorPoint,
+        porch.slopeDirection,
+        porch.pitchDeg,
+        vx,
+        vz,
+      );
+      expect(Math.abs(ys - yp)).toBeLessThan(0.0001);
+    }
+
+    // Right terrace canopy notch clears the front-right corner pererub & white pilaster
+    const terraceRoof = JUNKO_BLUEPRINT.roof.find((r) => r.id === 'junko-roof-terrace-right')!;
+    expect(terraceRoof).toBeDefined();
+    const frontEdgeXAtPilaster = Math.min(
+      ...terraceRoof.footprintPolygon.filter(([, z]) => z > 5.45).map(([x]) => x),
+    );
+    expect(frontEdgeXAtPilaster).toBeGreaterThan(5.04);
+  });
 });
