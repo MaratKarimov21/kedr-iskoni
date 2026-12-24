@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B0E12" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <meta
+      name="description"
+      content="Кедр × Искони — интерактивный 3D-квартал премиальных деревянных домов: архитектурные паспорта, разборка крыши и конфигуратор проектов."
+    />
+    <title>Кедр × Искони — Интерактивный 3D-квартал и конфигуратор домов</title>
+
+
+    <style>
+      html,
+      body,
+      #root {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background-color: #0b0e12;
+        color: #efece6;
+      }
+
+      #kedr-boot-preloader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background-color: #0b0e12;
+        background-image: radial-gradient(
+          circle at 50% 44%,
+          rgba(196, 147, 95, 0.055) 0%,
+          rgba(11, 14, 18, 0) 62%
+        );
+        color: #efece6;
+        font-family: "Golos Text", system-ui, -apple-system, sans-serif;
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .kedr-boot-inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        max-width: 320px;
+      }
+
+      .kedr-boot-svg {
+        width: 252px;
+        height: 151px;
+        overflow: visible;
+      }
+
+      .kedr-draft-line {
+        stroke-dasharray: 1;
+        stroke-dashoffset: 1;
+        animation: kedr-boot-draw 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+
+      .kedr-d1 {
+        animation-delay: 0.03s;
+      }
+      .kedr-d2 {
+        animation-delay: 0.16s;
+      }
+      .kedr-d3 {
+        animation-delay: 0.3s;
+      }
+      .kedr-d4 {
+        animation-delay: 0.44s;
+      }
+      .kedr-d5 {
+        animation-delay: 0.58s;
+      }
+
+      .kedr-boot-wordmark {
+        margin-top: 18px;
+        font-family: "Cormorant Garamond", Georgia, serif;
+        font-size: 19px;
+        font-weight: 500;
+        letter-spacing: 0.22em;
+        color: #efece6;
+        text-indent: 0.22em;
+      }
+
+      .kedr-boot-cross {
+        margin: 0 7px;
+        color: #c4935f;
+      }
+
+      .kedr-boot-sub {
+        margin-top: 6px;
+        font-size: 11.5px;
+        letter-spacing: 0.05em;
+        color: #8c939b;
+      }
+
+      .kedr-boot-track {
+        margin-top: 24px;
+        width: 236px;
+        max-width: 74vw;
+        height: 1px;
+        background: rgba(255, 255, 255, 0.09);
+        overflow: hidden;
+      }
+
+      .kedr-boot-fill {
+        height: 100%;
+        width: 34%;
+        background: #c4935f;
+        transform-origin: left center;
+        animation: kedr-boot-bar 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+
+      .kedr-boot-meta {
+        margin-top: 10px;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        width: 236px;
+        max-width: 74vw;
+        font-size: 11px;
+        color: #8c939b;
+      }
+
+      .kedr-boot-pct {
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-variant-numeric: tabular-nums;
+        color: rgba(239, 236, 230, 0.82);
+      }
+
+      @keyframes kedr-boot-draw {
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      @keyframes kedr-boot-bar {
+        from {
+          transform: scaleX(0.14);
+        }
+        to {
+          transform: scaleX(1);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .kedr-draft-line {
+          stroke-dashoffset: 0;
+          animation: none;
+        }
+      }
+
+      @media print {
+        #kedr-boot-preloader {
+          display: none !important;
+        }
+      }
+    </style>
+    <script type="module" crossorigin src="./assets/index-C5KUBNIQ.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/ui-vendor-C7FmNT0E.js">
+    <link rel="modulepreload" crossorigin href="./assets/three-1n-1okdR.js">
+    <link rel="modulepreload" crossorigin href="./assets/r3f-ecosystem-BXHllTUr.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-kdq5XNyq.css">
+  </head>
+  <body>
+    <script>
+      window.__kedrBootStartMs = Date.now();
+    </script>
+    <div id="kedr-boot-preloader" aria-label="Загрузка архитектурной сцены Кедр × Искони">
+      <div class="kedr-boot-inner">
+        <svg
+          viewBox="0 0 280 168"
+          fill="none"
+          class="kedr-boot-svg"
+          aria-hidden="true"
+        >
+          <!-- Construction Grid Axes -->
+          <line x1="64" y1="22" x2="64" y2="154" stroke="rgba(239,236,230,0.12)" stroke-width="0.75" stroke-dasharray="2.5 3.5" />
+          <line x1="140" y1="10" x2="140" y2="156" stroke="rgba(239,236,230,0.14)" stroke-width="0.75" stroke-dasharray="2.5 3.5" />
+          <line x1="216" y1="22" x2="216" y2="154" stroke="rgba(239,236,230,0.12)" stroke-width="0.75" stroke-dasharray="2.5 3.5" />
+
+          <!-- Foundation Axis & Plinth (±0,000) -->
+          <path pathLength="1" class="kedr-draft-line kedr-d1" d="M 16 144 H 264" stroke="rgba(239,236,230,0.26)" stroke-width="0.85" />
+          <path pathLength="1" class="kedr-draft-line kedr-d1" d="M 22 144 L 26 138 H 35" stroke="rgba(239,236,230,0.38)" stroke-width="0.75" />
+          <path pathLength="1" class="kedr-draft-line kedr-d1" d="M 44 144 V 137 H 236 V 144" stroke="#C4935F" stroke-width="1" />
+
+          <!-- Outer Timber Walls & Pererub Corner Projections -->
+          <path pathLength="1" class="kedr-draft-line kedr-d2" d="M 64 137 V 76 M 216 137 V 76" stroke="#C4935F" stroke-width="1" />
+          <path
+            pathLength="1"
+            class="kedr-draft-line kedr-d2"
+            d="M 58 86 H 102 M 58 96 H 74 M 92 96 H 102 M 58 106 H 74 M 92 106 H 102 M 58 116 H 74 M 92 116 H 102 M 58 126 H 102 M 178 86 H 222 M 178 96 H 188 M 206 96 H 222 M 178 106 H 188 M 206 106 H 222 M 178 116 H 188 M 206 116 H 222 M 178 126 H 222"
+            stroke="#C4935F"
+            stroke-opacity="0.58"
+            stroke-width="0.75"
+          />
+
+          <!-- Side Casement Windows -->
+          <path
+            pathLength="1"
+            class="kedr-draft-line kedr-d3"
+            d="M 74 96 H 92 V 122 H 74 Z M 83 96 V 122 M 188 96 H 206 V 122 H 188 Z M 197 96 V 122"
+            stroke="#C4935F"
+            stroke-opacity="0.85"
+            stroke-width="0.85"
+          />
+
+          <!-- Double-Height Glazed Central Gable & Mullions -->
+          <path
+            pathLength="1"
+            class="kedr-draft-line kedr-d3"
+            d="M 102 137 V 65 L 140 37 L 178 65 V 137"
+            stroke="#C4935F"
+            stroke-width="1"
+          />
+          <path
+            pathLength="1"
+            class="kedr-draft-line kedr-d4"
+            d="M 127 137 V 46.6 M 140 137 V 37 M 153 137 V 46.6 M 102 96 H 178 M 102 74 H 178"
+            stroke="#C4935F"
+            stroke-opacity="0.88"
+            stroke-width="0.85"
+          />
+
+          <!-- Gable Roof Rafters, Deep Siberian Overhangs & Chimney -->
+          <path
+            pathLength="1"
+            class="kedr-draft-line kedr-d5"
+            d="M 36 93 L 140 18 L 244 93 M 41 98 L 140 26.5 L 239 98 M 36 93 L 41 98 M 244 93 L 239 98 M 185 50.5 V 31 H 196 V 58.4"
+            stroke="#C4935F"
+            stroke-width="1.1"
+          />
+        </svg>
+
+        <div class="kedr-boot-wordmark">
+          <span>КЕДР</span><span class="kedr-boot-cross">×</span><span>ИСКОНИ</span>
+        </div>
+        <div class="kedr-boot-sub">Архитектура живого дерева · с 1995</div>
+
+        <div class="kedr-boot-track" aria-hidden="true">
+          <div class="kedr-boot-fill"></div>
+        </div>
+        <div class="kedr-boot-meta">
+          <span>Построение осей квартала…</span>
+          <span class="kedr-boot-pct">18%</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="root"></div>
+  </body>
+</html>
