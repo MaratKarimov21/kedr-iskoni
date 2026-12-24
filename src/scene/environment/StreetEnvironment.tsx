@@ -1441,22 +1441,22 @@ export function StreetEnvironment() {
         {/* Soft undulating snow-and-moss forest mounds grounding the clearing margin */}
         {(
           [
-            [-21.5, 8.6, 5.2, 0.48, 3.4],
-            [-11.8, 7.8, 4.6, 0.42, 2.9],
-            [-3.4, 9.2, 5.0, 0.45, 3.2],
-            [6.2, 8.9, 5.4, 0.50, 3.5],
-            [15.4, 8.2, 4.8, 0.44, 3.0],
-            [23.8, 9.4, 5.2, 0.46, 3.3],
+            [-21.5, 8.6, 5.4, 0.32, 3.5],
+            [-11.8, 7.8, 4.8, 0.28, 3.0],
+            [-3.4, 9.2, 5.2, 0.30, 3.3],
+            [6.2, 8.9, 5.6, 0.34, 3.6],
+            [15.4, 8.2, 5.0, 0.29, 3.1],
+            [23.8, 9.4, 5.4, 0.31, 3.4],
           ] as const
         ).map(([mx, mz, sx, sy, sz], idx) => (
           <mesh
             key={idx}
-            position={[mx, -sy * 0.32, mz]}
+            position={[mx, -sy * 0.45, mz]}
             scale={[sx, sy, sz]}
             material={meadowSnowGroundMat}
             receiveShadow
           >
-            <sphereGeometry args={[1.0, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55]} />
+            <sphereGeometry args={[1.0, 28, 12, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
           </mesh>
         ))}
 
@@ -2085,11 +2085,11 @@ export function StreetEnvironment() {
           {/* Soft sculpted rockery earth/snow mound */}
           <mesh
             position={[-5.4, -0.14, -7.7]}
-            scale={[2.8, 0.34, 2.2]}
+            scale={[2.8, 0.28, 2.2]}
             material={meadowSnowGroundMat}
             receiveShadow
           >
-            <sphereGeometry args={[1.0, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55]} />
+            <sphereGeometry args={[1.0, 26, 12, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
           </mesh>
 
           {/* 3 Slender Pyramidal Thuja Smaragd Conifers (inspired by akatsiya/exterior_04.jpg) */}

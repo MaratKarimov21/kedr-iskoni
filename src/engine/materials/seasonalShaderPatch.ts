@@ -210,12 +210,7 @@ vec4 kedrLocalPos = vec4( transformed, 1.0 );
   kedrLocalPos = instanceMatrix * kedrLocalPos;
 #endif
 vKedrWorldPos = ( modelMatrix * kedrLocalPos ).xyz;
-
-vec3 kedrObjNormal = objectNormal;
-#ifdef USE_INSTANCING
-  kedrObjNormal = mat3( instanceMatrix ) * kedrObjNormal;
-#endif
-vKedrWorldNormal = normalize( mat3( modelMatrix ) * kedrObjNormal );
+vKedrWorldNormal = inverseTransformDirection( transformedNormal, viewMatrix );
 `;
 
 const SEASONAL_FRAGMENT_HEADER = /* glsl */ `
@@ -337,7 +332,7 @@ export function patchSeasonalMaterial<T extends THREE.Material>(
     ? material.customProgramCacheKey.bind(material)
     : null;
 
-  const patchKeySuffix = `|kedr-season-v2:${allowSnow ? 1 : 0}:${allowWetness ? 1 : 0}:${allowScannerWave ? 1 : 0}:${allowSeasonalGrassTint ? 1 : 0}`;
+  const patchKeySuffix = `|kedr-season-v3:${allowSnow ? 1 : 0}:${allowWetness ? 1 : 0}:${allowScannerWave ? 1 : 0}:${allowSeasonalGrassTint ? 1 : 0}`;
   material.customProgramCacheKey = function customSeasonalCacheKey(): string {
     const base = prevCacheKey ? prevCacheKey() : '';
     return `${base}${patchKeySuffix}`;
