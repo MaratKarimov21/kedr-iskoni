@@ -4,7 +4,6 @@ import { SEASONS, TIMES_OF_DAY } from '@/contracts';
 import type { CatalogHouseId } from '@/contracts';
 import { playDraftingTickSound, playWoodClickSound } from '@/engine/audio';
 import { useSceneStore } from '@/store';
-import { isCustomPlotMode } from '../hooks/useActiveHouseContext';
 import {
   SEASON_LABELS_RU,
   TIME_OF_DAY_LABELS_RU,
@@ -33,7 +32,6 @@ export function TopBrandBar() {
 
   const enterStreetOverview = useSceneStore((s) => s.enterStreetOverview);
   const selectShowcaseHouse = useSceneStore((s) => s.selectShowcaseHouse);
-  const enterCustomBuilder = useSceneStore((s) => s.enterCustomBuilder);
   const setHoveredHouseId = useSceneStore((s) => s.setHoveredHouseId);
   const setSeason = useSceneStore((s) => s.setSeason);
   const setTimeOfDay = useSceneStore((s) => s.setTimeOfDay);
@@ -70,7 +68,6 @@ export function TopBrandBar() {
     }, 2600);
   }, [getShareableUrl]);
 
-  const isCustomActive = isCustomPlotMode(mode);
   const isOverviewActive = mode === 'STREET_OVERVIEW';
 
   return (
@@ -176,11 +173,11 @@ export function TopBrandBar() {
           </div>
         </div>
 
-        {/* Row 2 (36px): Fitted 5-Item Project Switcher (hidden on Street Overview where bottom card indexes all plots) */}
+        {/* Row 2 (36px): Fitted 4-Item Project Switcher (hidden on Street Overview where bottom card indexes all plots) */}
         {!isOverviewActive && (
           <nav
             aria-label="Навигация по кварталу и проектам"
-            className="flex h-[36px] items-center justify-between border-t border-white/[0.06] px-1.5 min-[360px]:px-2.5"
+            className="flex h-[36px] items-center justify-between border-t border-white/[0.06] px-2.5 min-[360px]:px-3.5"
           >
             <button
               type="button"
@@ -194,7 +191,7 @@ export function TopBrandBar() {
             </button>
 
             {CATALOG_NAV_ITEMS.map((item) => {
-              const isActive = !isCustomActive && selectedHouseId === item.id;
+              const isActive = selectedHouseId === item.id;
               return (
                 <button
                   key={item.id}
@@ -208,6 +205,13 @@ export function TopBrandBar() {
                   }`}
                 >
                   <span>{item.labelRu}</span>
+                  <span
+                    className={`metric-mono ml-1 text-[10px] ${
+                      isActive ? 'text-[#C4935F]' : 'text-[#8C939B]/75'
+                    }`}
+                  >
+                    {item.areaNumber}
+                  </span>
                   {isActive && (
                     <span
                       aria-hidden="true"
@@ -217,29 +221,6 @@ export function TopBrandBar() {
                 </button>
               );
             })}
-
-            <button
-              type="button"
-              onClick={() => {
-                playWoodClickSound();
-                enterCustomBuilder();
-              }}
-              className={`relative flex h-full items-center justify-center whitespace-nowrap px-1.5 text-[11.5px] transition-colors min-[360px]:text-[12px] ${
-                isCustomActive
-                  ? 'font-medium text-[#EFECE6]'
-                  : 'text-[#8C939B] active:text-[#EFECE6]'
-              }`}
-            >
-              <span>
-                Свой<span className="hidden min-[360px]:inline">&nbsp;дом</span>
-              </span>
-              {isCustomActive && (
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-x-1 bottom-0 h-[1.5px] bg-[#C4935F]"
-                />
-              )}
-            </button>
           </nav>
         )}
       </div>
@@ -289,7 +270,7 @@ export function TopBrandBar() {
           </button>
 
           {CATALOG_NAV_ITEMS.map((item) => {
-            const isActive = !isOverviewActive && !isCustomActive && selectedHouseId === item.id;
+            const isActive = !isOverviewActive && selectedHouseId === item.id;
             return (
               <button
                 key={item.id}
@@ -304,7 +285,7 @@ export function TopBrandBar() {
               >
                 <span>{item.labelRu}</span>
                 <span
-                  className={`metric-mono hidden text-[10.5px] md:inline ${
+                  className={`metric-mono text-[10.5px] ${
                     isActive ? 'text-[#C4935F]' : 'text-[#8C939B]/75'
                   }`}
                 >
@@ -319,27 +300,6 @@ export function TopBrandBar() {
               </button>
             );
           })}
-
-          <button
-            type="button"
-            onClick={() => {
-              playWoodClickSound();
-              enterCustomBuilder();
-            }}
-            className={`relative flex h-full shrink-0 items-center whitespace-nowrap px-1 text-[12px] transition-colors ${
-              isCustomActive
-                ? 'font-medium text-[#EFECE6]'
-                : 'text-[#8C939B] hover:text-[#EFECE6]'
-            }`}
-          >
-            <span>Свой дом</span>
-            {isCustomActive && (
-              <span
-                aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-[1.5px] bg-[#C4935F]"
-              />
-            )}
-          </button>
         </nav>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -460,7 +420,7 @@ export function TopBrandBar() {
           </button>
 
           {CATALOG_NAV_ITEMS.map((item) => {
-            const isActive = !isOverviewActive && !isCustomActive && selectedHouseId === item.id;
+            const isActive = !isOverviewActive && selectedHouseId === item.id;
             return (
               <button
                 key={item.id}
@@ -494,30 +454,6 @@ export function TopBrandBar() {
               </button>
             );
           })}
-
-          <button
-            type="button"
-            onMouseEnter={() => setHoveredHouseId('custom')}
-            onMouseLeave={() => setHoveredHouseId(null)}
-            onClick={() => {
-              playWoodClickSound();
-              enterCustomBuilder();
-            }}
-            className={`relative flex h-full shrink-0 items-center text-[13px] transition-colors ${
-              isCustomActive
-                ? 'font-medium text-[#EFECE6]'
-                : 'text-[#8C939B] hover:text-[#EFECE6]'
-            }`}
-          >
-            <span className="xl:hidden">Свой дом</span>
-            <span className="hidden xl:inline">Индивидуальный проект</span>
-            {isCustomActive && (
-              <span
-                aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-[1.5px] bg-[#EFECE6]"
-              />
-            )}
-          </button>
         </nav>
 
         {/* Right: Integrated Environment & Utility Strip */}

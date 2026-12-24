@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CustomBuilderParams, SceneMode } from '@/contracts';
+import { buildShareableUrl, type CustomBuilderParams, type SceneMode } from '@/contracts';
 import {
   EXTERIOR_FOV_DEG,
   FLOORPLAN_FOV_DEG,
@@ -12,6 +12,7 @@ import {
 } from '@/scene/camera/cameraPresets';
 import { drawingPixelRatio } from '@/scene/renderProfile';
 import { treeOpacity } from '@/scene/environment/treeVisibility';
+import { useSceneStore } from '@/store';
 
 const CUSTOM_PARAMS: CustomBuilderParams = {
   foundationType: 'pile_grillage',
@@ -351,5 +352,56 @@ describe('cameraPresets', () => {
     expect(buildCameraTransitionKey({ ...exterior, selectedHouseId: 'acacia' })).not.toBe(
       buildCameraTransitionKey(exterior),
     );
+  });
+});
+
+describe('Plot #4 disablement & South forest sightline translucency', () => {
+  it('safely redirects enterCustomBuilder and legacy CUSTOM_PLOT_* share URLs to STREET_OVERVIEW', () => {
+    const store = useSceneStore.getState();
+    store.selectShowcaseHouse('acacia');
+    expect(useSceneStore.getState().mode).toBe('HOUSE_EXTERIOR');
+
+    store.enterCustomBuilder();
+    expect(useSceneStore.getState().mode).toBe('STREET_OVERVIEW');
+    expect(useSceneStore.getState().selectedHouseId).toBeNull();
+
+    for (const legacyMode of [
+      'CUSTOM_PLOT_BUILDER',
+      'CUSTOM_PLOT_FLOORPLAN_F1',
+      'CUSTOM_PLOT_FLOORPLAN_F2',
+    ] as const) {
+      const legacyUrl = buildShareableUrl({
+        v: 1,
+        mode: legacyMode,
+        selectedHouseId: null,
+        activeFloorView: 2,
+        season: 'autumn',
+        timeOfDay: 'evening',
+        sunHour: 17.5,
+        compassAzimuthDeg: 25,
+        activeMilestoneStage: 3,
+        customParams: CUSTOM_PARAMS,
+      });
+
+      expect(useSceneStore.getState().hydrateFromUrlHash(legacyUrl)).toBe(true);
+      expect(useSceneStore.getState().mode).toBe('STREET_OVERVIEW');
+      expect(useSceneStore.getState().selectedHouseId).toBeNull();
+      expect(useSceneStore.getState().season).toBe('autumn');
+    }
+  });
+
+  it('fades south-edge taiga trees crossing the STREET_OVERVIEW sightline toward showcase houses', () => {
+    const overviewEye = { x: -11.5, y: 12.6, z: 31.5 };
+    const acaciaPivot = { x: 0, y: 2.5, z: -15.5 };
+    // Point directly along the eye->Acacia corridor on the south forest margin (t ≈ 0.45, Z ≈ 10.3)
+    const blockingX = overviewEye.x + (acaciaPivot.x - overviewEye.x) * 0.45;
+    const blockingZ = overviewEye.z + (acaciaPivot.z - overviewEye.z) * 0.45;
+
+    const corridorAlpha = treeOpacity(blockingX, blockingZ, 3.6, 13, overviewEye, acaciaPivot, 7.8);
+    expect(corridorAlpha).toBeLessThan(0.25);
+
+    // Flanking south-edge cedar outside the house sightline stays opaque
+    const flankAlpha = treeOpacity(24.0, 16.8, 3.6, 13, overviewEye, acaciaPivot, 7.8);
+    expect(flankAlpha).toBe(1);
   });
 });

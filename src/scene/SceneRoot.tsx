@@ -6,7 +6,6 @@ import { drawingPixelRatio } from './renderProfile';
 import * as THREE from 'three';
 import { prewarmAllMaterialsAsync } from '../engine/materials';
 import { useSceneStore } from '../store';
-import { CustomPlotHouse } from './builder';
 import { CameraRig } from './camera';
 import { KedrQuarterEnvironment } from './environment';
 import { ShowcaseStreetHouses, SunInsolationCompass3D } from './houses';
@@ -175,8 +174,8 @@ function SceneCanvas() {
     let cancelled = false;
     useSceneStore.getState().setQualityTier(mobile ? 'medium' : 'high');
     publishLoadProgress({ pct: 8, label: 'Инициализация 3D-сцены…', ready: false });
-    const { houseConfigs, customParams } = useSceneStore.getState();
-    const configs = [...Object.values(houseConfigs), customParams];
+    const { houseConfigs } = useSceneStore.getState();
+    const configs = Object.values(houseConfigs);
     void prewarmAllMaterialsAsync((pct, label) => {
       if (!cancelled) publishLoadProgress({ pct, label, ready: false });
     }, {
@@ -234,7 +233,6 @@ function SceneCanvas() {
           <Suspense fallback={null}>
             <KedrQuarterEnvironment />
             <ShowcaseStreetHouses />
-            <CustomPlotHouse />
             <SunInsolationCompass3D />
             <FirstFrameReadyBeacon surface={surface} onFallback={onFallback} />
           </Suspense>

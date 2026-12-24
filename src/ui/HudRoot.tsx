@@ -6,17 +6,13 @@ import { ArchitecturalPassportModal } from './components/ArchitecturalPassportMo
 import { AtmosphereDock } from './components/AtmosphereDock';
 import { BottomPriceBar } from './components/BottomPriceBar';
 import { CameraControlPad } from './components/CameraControlPad';
-import { CustomBuilderPanel } from './components/CustomBuilderPanel';
 import { HouseInspectorPanel } from './components/HouseInspectorPanel';
 import { IntroPreloader } from './components/IntroPreloader';
 import { PovOverlayBar } from './components/PovOverlayBar';
 import { StreetOverviewOverlay } from './components/StreetOverviewOverlay';
 import { ThermalXrayModal } from './components/ThermalXrayModal';
 import { TopBrandBar } from './components/TopBrandBar';
-import {
-  isCustomPlotMode,
-  isShowcaseInspectionMode,
-} from './hooks/useActiveHouseContext';
+import { isShowcaseInspectionMode } from './hooks/useActiveHouseContext';
 
 /**
  * Architectural HUD root for «Кедр × Искони».
@@ -45,8 +41,7 @@ export function HudRoot() {
   }, [hydrateFromUrlHash]);
 
   const showShowcaseInspector = isShowcaseInspectionMode(mode);
-  const showCustomBuilder = isCustomPlotMode(mode);
-  const showBottomPriceBar = showShowcaseInspector || showCustomBuilder;
+  const showBottomPriceBar = showShowcaseInspector;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden print:static print:h-auto print:select-text print:overflow-visible">
@@ -63,9 +58,6 @@ export function HudRoot() {
         )}
         {showShowcaseInspector && (
           <HouseInspectorPanel key="showcase-house-inspector" />
-        )}
-        {showCustomBuilder && (
-          <CustomBuilderPanel key="custom-plot-builder" />
         )}
       </AnimatePresence>
 

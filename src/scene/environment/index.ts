@@ -1,7 +1,6 @@
 import { Fragment, createElement } from 'react';
 import { ForestHorizon } from './ForestHorizon';
 import { AtmosphereRig } from './AtmosphereRig';
-import { PlotFourGeodesyCanvas } from './PlotFourGeodesyCanvas';
 import { SeasonalFoliage } from './SeasonalFoliage';
 import { StreetEnvironment } from './StreetEnvironment';
 import { WeatherParticles } from './WeatherParticles';
@@ -18,7 +17,7 @@ export { WeatherParticles } from './WeatherParticles';
 
 /**
  * Convenience all-in-one «Кедровый квартал» environment stage assembling
- * `AtmosphereRig`, `StreetEnvironment`, `SeasonalFoliage`, `PlotFourGeodesyCanvas`, and `WeatherParticles`.
+ * `AtmosphereRig`, `StreetEnvironment`, `ForestHorizon`, `SeasonalFoliage`, and `WeatherParticles`.
  */
 export function KedrQuarterEnvironment() {
   return createElement(
@@ -28,7 +27,6 @@ export function KedrQuarterEnvironment() {
     createElement(StreetEnvironment),
     createElement(ForestHorizon),
     createElement(SeasonalFoliage),
-    createElement(PlotFourGeodesyCanvas),
     createElement(WeatherParticles),
   );
 }

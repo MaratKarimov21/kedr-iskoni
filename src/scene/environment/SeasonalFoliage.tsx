@@ -31,18 +31,16 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-/** Ensures trees never intrude into street roadbed, driveways, or any of the 4 plot building footprints. */
+/** Ensures trees never intrude into street roadbed, driveways, or any of the 3 showcase plot footprints. */
 function isOutsideKeepoutZones(x: number, z: number): boolean {
-  // Cleared village road & curb snow berms
-  if (z > -6.0 && z < 6.0) return false;
-  // Plot #1 (Begonia) house pad + carport + pathway
-  if (x > -29.8 && x < -13.6 && z > -24.2 && z < -4.5) return false;
-  // Plot #2 (Acacia) house pad + front sleigh yard + L-terrace
-  if (x > -9.2 && x < 9.5 && z > -24.5 && z < -4.5) return false;
-  // Plot #3 (Junko) house pad + sauna hot-tub + firepit + driveway
-  if (x > 12.2 && x < 32.4 && z > -27.2 && z < -4.5) return false;
-  // Plot #4 (Custom Builder) house pad + laser geodesy + street sign sightline
-  if (x > -12.5 && x < 12.5 && z > 4.5 && z < 28.5) return false;
+  // Cleared village road, curb snow berms & foreground boulder/mound edge
+  if (z > -6.0 && z < 7.1) return false;
+  // Plot #1 (Begonia) house pad + carport + larch pathway + rear-east glass orangery
+  if (x > -30.5 && x < -12.0 && z > -24.8 && z < -4.5) return false;
+  // Plot #2 (Acacia) house pad + front alpine rockery + basalt entry alley + L-terrace + rear swing-pergola
+  if (x > -10.2 && x < 10.0 && z > -25.4 && z < -4.5) return false;
+  // Plot #3 (Junko) house pad + cantilevered carport + spa deck + relocated Corten firepit viewpoint [31.8, -18.4]
+  if (x > 11.8 && x < 34.8 && z > -27.5 && z < -4.5) return false;
   return true;
 }
 
@@ -667,7 +665,35 @@ function generateVillageForestPlacements(): {
 } {
   const rand = seededRandom(1995);
   const cedars: TreePlacement[] = [
-    // Three iconic century-old Siberian cedars framing the backdrop behind Plot #4 («Ваш будущий дом»)
+    // South Taiga Clearing Edge — Layer A: young & mid-scale forest-margin cedars (Z ∈ [8.2, 13.5], X ∈ [-28, +28])
+    { x: -27.2, z: 9.6, scale: 0.96, rotY: 0.7, seed: 0.22 },
+    { x: -19.8, z: 8.4, scale: 0.82, rotY: 2.3, seed: 0.48 },
+    { x: -13.2, z: 10.6, scale: 0.98, rotY: 4.1, seed: 0.67 },
+    { x: -5.4, z: 11.4, scale: 0.86, rotY: 1.5, seed: 0.31 },
+    { x: 0.9, z: 10.8, scale: 0.79, rotY: 3.8, seed: 0.59 },
+    { x: 7.2, z: 10.4, scale: 0.94, rotY: 5.2, seed: 0.16 },
+    { x: 13.4, z: 8.6, scale: 0.84, rotY: 0.9, seed: 0.74 },
+    { x: 20.8, z: 10.2, scale: 1.02, rotY: 2.8, seed: 0.43 },
+    { x: 27.6, z: 9.4, scale: 0.95, rotY: 4.6, seed: 0.85 },
+
+    // South Taiga Clearing — Layer B: mature mid-story cedar groves (Z ∈ [15.0, 20.5], X ∈ [-26, +26])
+    { x: -24.6, z: 15.8, scale: 1.24, rotY: 3.2, seed: 0.39 },
+    { x: -16.2, z: 16.4, scale: 1.18, rotY: 1.1, seed: 0.81 },
+    { x: -10.4, z: 18.2, scale: 1.28, rotY: 4.7, seed: 0.25 },
+    { x: -3.2, z: 17.4, scale: 1.16, rotY: 2.0, seed: 0.62 },
+    { x: 2.8, z: 16.2, scale: 1.26, rotY: 5.6, seed: 0.18 },
+    { x: 10.2, z: 17.6, scale: 1.32, rotY: 0.4, seed: 0.91 },
+    { x: 16.8, z: 15.4, scale: 1.15, rotY: 3.5, seed: 0.47 },
+    { x: 23.8, z: 16.8, scale: 1.29, rotY: 1.9, seed: 0.69 },
+
+    // South Taiga Clearing — Layer C: century-old towering Siberian cedars (Z ∈ [23.0, 33.4], X ∈ [-27, +25])
+    { x: -26.4, z: 24.5, scale: 1.44, rotY: 2.5, seed: 0.54 },
+    { x: -17.6, z: 23.8, scale: 1.38, rotY: 5.0, seed: 0.33 },
+    { x: -9.8, z: 24.2, scale: 1.46, rotY: 1.3, seed: 0.76 },
+    { x: -2.4, z: 23.4, scale: 1.36, rotY: 3.9, seed: 0.12 },
+    { x: 4.8, z: 24.6, scale: 1.48, rotY: 0.8, seed: 0.65 },
+    { x: 12.6, z: 23.2, scale: 1.40, rotY: 4.3, seed: 0.29 },
+    { x: 21.4, z: 25.0, scale: 1.45, rotY: 2.1, seed: 0.87 },
     { x: -8.6, z: 31.2, scale: 1.42, rotY: 0.4, seed: 0.14 },
     { x: 0.7, z: 33.4, scale: 1.56, rotY: 1.9, seed: 0.52 },
     { x: 9.4, z: 30.8, scale: 1.38, rotY: 3.7, seed: 0.83 },
@@ -677,18 +703,18 @@ function generateVillageForestPlacements(): {
     { x: -33.5, z: -20.5, scale: 1.32, rotY: 2.4, seed: 0.64 },
     { x: -11.6, z: -23.8, scale: 1.14, rotY: 0.8, seed: 0.37 },
     { x: 10.9, z: -24.2, scale: 1.22, rotY: 4.1, seed: 0.71 },
-    { x: 34.8, z: -12.0, scale: 1.28, rotY: 2.9, seed: 0.45 },
-    { x: 35.6, z: -22.5, scale: 1.36, rotY: 5.2, seed: 0.88 },
+    { x: 35.4, z: -12.0, scale: 1.28, rotY: 2.9, seed: 0.45 },
+    { x: 35.8, z: -23.0, scale: 1.36, rotY: 5.2, seed: 0.88 },
   ];
 
-  // Dense Siberian taiga backdrop behind showcase houses (North Z = -28..-46) & South woods (Z = +29..+46)
-  for (let i = 0; i < 78; i++) {
+  // Dense Siberian taiga backdrop behind showcase houses (North Z = -28..-46) & South woods (Z = +26..+47)
+  for (let i = 0; i < 82; i++) {
     const side = i < 46 ? -1 : 1;
     const x = (rand() - 0.5) * 108;
     const z =
       side < 0
-        ? -27.5 - rand() * 19.5
-        : 28.5 + rand() * 18.5;
+        ? -27.8 - rand() * 19.5
+        : 26.5 + rand() * 20.5;
 
     if (isOutsideKeepoutZones(x, z)) {
       cedars.push({
@@ -717,20 +743,29 @@ function generateVillageForestPlacements(): {
     }
   }
 
-  // Graceful multi-trunk silver birches accenting plot borders, street approaches & Junko wellness corners
+  // Graceful multi-trunk silver birches accenting plot borders, street bollard pools & south clearing margin
   const birches: TreePlacement[] = [
     // Plot #3 (Junko) architecturally up-lit birches (matching StreetEnvironment uplights!)
-    { x: 12.1, z: -7.2, scale: 1.04, rotY: 0.6, seed: 0.18 },
-    { x: 32.6, z: -8.4, scale: 1.12, rotY: 2.3, seed: 0.77 },
+    { x: 11.7, z: -7.2, scale: 1.04, rotY: 0.6, seed: 0.18 },
+    { x: 33.4, z: -8.4, scale: 1.12, rotY: 2.3, seed: 0.77 },
     // Plot #1 & Plot #2 border birches
-    { x: -12.4, z: -7.8, scale: 0.98, rotY: 1.4, seed: 0.34 },
-    { x: -31.2, z: -6.8, scale: 1.06, rotY: 3.9, seed: 0.61 },
+    { x: -11.6, z: -7.8, scale: 0.98, rotY: 1.4, seed: 0.34 },
+    { x: -31.6, z: -6.8, scale: 1.06, rotY: 3.9, seed: 0.61 },
     { x: 10.6, z: -15.4, scale: 0.94, rotY: 5.1, seed: 0.49 },
-    // South curb & Plot #4 flanking silver birches
-    { x: -14.2, z: 8.2, scale: 1.08, rotY: 0.9, seed: 0.25 },
-    { x: 14.5, z: 8.6, scale: 1.05, rotY: 4.4, seed: 0.86 },
-    { x: -18.8, z: 18.5, scale: 1.15, rotY: 2.7, seed: 0.55 },
-    { x: 18.4, z: 19.2, scale: 1.10, rotY: 1.8, seed: 0.92 },
+    // South forest edge birches illuminated by 2700K street bollards (Z ≈ 7.6..11.5, X ∈ [-26, +26])
+    { x: -24.4, z: 7.9, scale: 1.04, rotY: 1.2, seed: 0.19 },
+    { x: -16.8, z: 9.4, scale: 1.10, rotY: 3.5, seed: 0.41 },
+    { x: -9.8, z: 7.6, scale: 0.98, rotY: 0.8, seed: 0.27 },
+    { x: -2.8, z: 9.8, scale: 1.08, rotY: 2.6, seed: 0.63 },
+    { x: 4.4, z: 8.1, scale: 1.02, rotY: 4.9, seed: 0.36 },
+    { x: 9.9, z: 7.7, scale: 1.06, rotY: 1.7, seed: 0.79 },
+    { x: 16.4, z: 9.2, scale: 1.12, rotY: 4.2, seed: 0.86 },
+    { x: 24.2, z: 8.0, scale: 1.03, rotY: 5.5, seed: 0.51 },
+    // Deeper south-edge multi-trunk birch accents nestled among cedars
+    { x: -20.2, z: 16.8, scale: 1.15, rotY: 2.7, seed: 0.55 },
+    { x: -6.4, z: 15.2, scale: 1.06, rotY: 0.5, seed: 0.14 },
+    { x: 6.8, z: 14.6, scale: 1.11, rotY: 3.1, seed: 0.72 },
+    { x: 19.6, z: 17.8, scale: 1.10, rotY: 1.8, seed: 0.92 },
   ];
 
   for (let i = 0; i < 16; i++) {

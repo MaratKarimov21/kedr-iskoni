@@ -452,42 +452,30 @@ export const useSceneStore = create<SceneStore>()(
         };
       }),
 
+    // Plot #4 custom builder is temporarily disabled: safely fall back to Street Overview
     enterCustomBuilder: () =>
-      set((state) => {
-        const target = MILESTONE_ASSEMBLY_TARGETS[state.activeMilestoneStage];
-        const shouldAutoAssemble = state.assemblyProgress < 0.05;
-        return {
-          mode: 'CUSTOM_PLOT_BUILDER',
-          selectedHouseId: null,
-          activeFloorView: state.customParams.floors,
-          activePovPortalId: null,
-          previousModeBeforePov: null,
-          hoveredRoom: null,
-          assemblyPlaybackTarget: target,
-          isAssembling: shouldAutoAssemble ? true : state.isAssembling,
-        };
+      set({
+        mode: 'STREET_OVERVIEW',
+        selectedHouseId: null,
+        activePovPortalId: null,
+        previousModeBeforePov: null,
+        hoveredRoom: null,
+        thermalXrayOpen: false,
+        compareWallSystem: null,
+        sunCompassOpen: false,
       }),
 
     toggleCustomBuilderFloorplan: () =>
       set((state) => {
-        if (
-          state.mode === 'CUSTOM_PLOT_FLOORPLAN_F1' ||
-          state.mode === 'CUSTOM_PLOT_FLOORPLAN_F2'
-        ) {
+        if (isCustomBuilderMode(state.mode)) {
           return {
-            mode: 'CUSTOM_PLOT_BUILDER',
+            mode: 'STREET_OVERVIEW',
+            selectedHouseId: null,
+            activePovPortalId: null,
             hoveredRoom: null,
           };
         }
-
-        const topFloor: FloorLevel = state.customParams.floors;
-        return {
-          mode: topFloor === 2 ? 'CUSTOM_PLOT_FLOORPLAN_F2' : 'CUSTOM_PLOT_FLOORPLAN_F1',
-          selectedHouseId: null,
-          activeFloorView: topFloor,
-          activePovPortalId: null,
-          hoveredRoom: null,
-        };
+        return {};
       }),
 
     setHoveredHouseId: (houseId) => set({ hoveredHouseId: houseId }),
@@ -764,7 +752,10 @@ export const useSceneStore = create<SceneStore>()(
         }
 
         let nextMode: SceneMode = decoded.mode ?? state.mode;
-        if (
+        const wasCustomLink = isCustomBuilderMode(nextMode);
+        if (wasCustomLink) {
+          nextMode = 'STREET_OVERVIEW';
+        } else if (
           (nextMode === 'HOUSE_EXTERIOR' ||
             nextMode === 'HOUSE_FLOORPLAN_F1' ||
             nextMode === 'HOUSE_FLOORPLAN_F2' ||
@@ -781,18 +772,10 @@ export const useSceneStore = create<SceneStore>()(
             nextMode = 'HOUSE_FLOORPLAN_F1';
           }
         }
-        if (isCustomBuilderMode(nextMode) && nextCustomParams.floors === 1) {
-          nextFloorView = 1;
-          if (nextMode === 'CUSTOM_PLOT_FLOORPLAN_F2') {
-            nextMode = 'CUSTOM_PLOT_FLOORPLAN_F1';
-          }
-        }
-
-        const landingInCustom = isCustomBuilderMode(nextMode);
 
         return {
           mode: nextMode,
-          selectedHouseId: landingInCustom ? null : nextSelectedHouseId,
+          selectedHouseId: nextMode === 'STREET_OVERVIEW' ? null : nextSelectedHouseId,
           activeFloorView: nextFloorView,
           activePovPortalId:
             nextMode === 'HOUSE_POV' ? (decoded.activePovPortalId ?? null) : null,
@@ -807,7 +790,7 @@ export const useSceneStore = create<SceneStore>()(
               ? normalizeAzimuth(decoded.compassAzimuthDeg)
               : state.compassAzimuthDeg,
           activeMilestoneStage: nextMilestoneStage,
-          assemblyProgress: landingInCustom ? nextTarget : state.assemblyProgress,
+          assemblyProgress: state.assemblyProgress,
           assemblyPlaybackTarget: nextTarget,
           isAssembling: false,
           passportModalOpen: false,

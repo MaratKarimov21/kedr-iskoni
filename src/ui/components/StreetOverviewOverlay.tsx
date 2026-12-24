@@ -10,7 +10,6 @@ export function StreetOverviewOverlay() {
   const houseConfigs = useSceneStore((s) => s.houseConfigs);
   const hoveredHouseId = useSceneStore((s) => s.hoveredHouseId);
   const selectShowcaseHouse = useSceneStore((s) => s.selectShowcaseHouse);
-  const enterCustomBuilder = useSceneStore((s) => s.enterCustomBuilder);
   const setHoveredHouseId = useSceneStore((s) => s.setHoveredHouseId);
 
   return (
@@ -26,16 +25,16 @@ export function StreetOverviewOverlay() {
       <div className="flex items-baseline justify-between gap-2">
         <h1 className="display-title text-[20px] md:text-[26px]">Кедровый квартал</h1>
         <span className="metric-mono whitespace-nowrap text-[10.5px] text-[#8C939B] md:hidden">
-          3&nbsp;дома&nbsp;+&nbsp;уч.&nbsp;№4
+          3&nbsp;дома&nbsp;Искони
         </span>
       </div>
 
       <p className="mt-1 hidden text-[12px] leading-relaxed text-[#8C939B] md:block">
-        Три реализованных дома Искони и свободный участок для вашего проекта.
+        Три авторских дома Искони из клееного бруса в окружении векового кедрового леса.
       </p>
 
       {/* 3-Column Architectural Index separated by vertical hairlines — zero orphan unit wraps */}
-      <div className="my-2 grid grid-cols-3 divide-x divide-white/[0.08] border-y border-white/[0.08] md:my-4">
+      <div className="mt-2 grid grid-cols-3 divide-x divide-white/[0.08] border-t border-white/[0.08] pt-1 md:mt-4 md:pt-1.5">
         {CATALOG_BLUEPRINT_LIST.map((bp, index) => {
           const houseId = bp.id as CatalogHouseId;
           const livePrice = estimateHouseCost(bp, houseConfigs[houseId], 3).totalWarmContourRub;
@@ -52,7 +51,7 @@ export function StreetOverviewOverlay() {
                 playWoodClickSound();
                 selectShowcaseHouse(houseId);
               }}
-              className={`group flex min-w-0 flex-col justify-between py-2.5 text-left transition-colors md:py-3.5 ${
+              className={`group flex min-w-0 flex-col justify-between py-2 text-left transition-colors md:pb-1 md:pt-3 ${
                 index === 0
                   ? 'pr-2 min-[360px]:pr-2.5 md:pr-3'
                   : index === 1
@@ -84,34 +83,6 @@ export function StreetOverviewOverlay() {
           );
         })}
       </div>
-
-      {/* Plot #4 Editorial Link (comfortable >= 38px touch target) */}
-      <button
-        type="button"
-        onMouseEnter={() => setHoveredHouseId('custom')}
-        onMouseLeave={() => setHoveredHouseId(null)}
-        onClick={() => {
-          playWoodClickSound();
-          enterCustomBuilder();
-        }}
-        className="group -mb-1 flex min-h-[38px] w-full items-center justify-between gap-2 py-1.5 text-left text-[12px] transition-colors md:mb-0 md:min-h-0 md:py-0 md:pt-0.5 md:text-[12.5px]"
-      >
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="metric-mono shrink-0 text-[10.5px] text-[#8C939B]">04</span>
-          <span className="truncate text-[#EFECE6]/90 transition-colors group-hover:text-[#EFECE6] md:hidden">
-            Свой проект на участке напротив
-          </span>
-          <span className="hidden text-[#EFECE6]/90 transition-colors group-hover:text-[#EFECE6] md:inline">
-            Индивидуальный проект на участке напротив
-          </span>
-        </span>
-        <span
-          aria-hidden="true"
-          className="shrink-0 text-[#C4935F] transition-transform duration-200 group-hover:translate-x-0.5"
-        >
-          →
-        </span>
-      </button>
     </motion.aside>
   );
 }
